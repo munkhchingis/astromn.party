@@ -1,0 +1,1235 @@
+﻿import { createServer } from 'node:http';
+import { randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
+import { createReadStream, readFileSync, statSync, mkdirSync } from 'node:fs';
+import { promisify } from 'node:util';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
+import sharp from 'sharp';
+
+const root = fileURLToPath(new URL('.', import.meta.url));
+const data = resolve(process.env.ASTROMN_DATA_DIR || resolve(root, '.data'));
+mkdirSync(data, { recursive: true });
+const database = new DatabaseSync(resolve(data, 'astromn.sqlite'));
+database.exec(`
+  PRAGMA busy_timeout = 3000;
+  PRAGMA journal_mode = WAL;
+  BEGIN IMMEDIATE;
+  CREATE TABLE IF NOT EXISTS media (
+    id TEXT PRIMARY KEY, title TEXT NOT NULL, author TEXT NOT NULL,
+    type TEXT NOT NULL, mime TEXT NOT NULL, contents BLOB NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS shared_videos (
+    id TEXT PRIMARY KEY, title TEXT NOT NULL, mime TEXT NOT NULL, contents BLOB NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS orders (
+    id TEXT PRIMARY KEY, created TEXT NOT NULL, name TEXT NOT NULL,
+    phone TEXT NOT NULL, items TEXT NOT NULL, total INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS products (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL,
+    price INTEGER NOT NULL, image_mime TEXT, image BLOB
+  );
+  CREATE TABLE IF NOT EXISTS product_photos (
+    id TEXT PRIMARY KEY,
+    product_id TEXT NOT NULL REFERENCES products(id),
+    mime TEXT NOT NULL,
+    contents BLOB NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS product_photos_by_product ON product_photos(product_id);
+  CREATE TABLE IF NOT EXISTS product_comments (
+    id TEXT PRIMARY KEY,
+    product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    author TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS product_comments_by_product ON product_comments(product_id);
+  CREATE TABLE IF NOT EXISTS gallery_comments (
+    id TEXT PRIMARY KEY, photo_id TEXT NOT NULL,
+    author TEXT NOT NULL, body TEXT NOT NULL, created TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS gallery_comments_by_photo ON gallery_comments(photo_id);
+  CREATE TRIGGER IF NOT EXISTS remove_gallery_comments AFTER DELETE ON media
+  BEGIN
+    DELETE FROM gallery_comments WHERE photo_id = OLD.id;
+  END;
+  CREATE TABLE IF NOT EXISTS news (
+    id TEXT PRIMARY KEY, title TEXT NOT NULL, summary TEXT NOT NULL,
+    body TEXT NOT NULL, source TEXT NOT NULL, created TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS advertisement (
+    id INTEGER PRIMARY KEY CHECK (id = 1), title TEXT NOT NULL, body TEXT NOT NULL, link TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS hero_video (
+    id INTEGER PRIMARY KEY CHECK (id = 1), mime TEXT NOT NULL, contents BLOB NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS hero_videos (
+    id INTEGER PRIMARY KEY, mime TEXT NOT NULL, contents BLOB NOT NULL, name TEXT NOT NULL
+  );
+  INSERT OR IGNORE INTO hero_videos (id,mime,contents,name)
+    SELECT id,mime,contents,'Өмнөх нүүр видео' FROM hero_video;
+  DELETE FROM hero_video;
+  CREATE TABLE IF NOT EXISTS advice_media (
+    id TEXT PRIMARY KEY, image_url TEXT NOT NULL DEFAULT '', image_mime TEXT,
+    image BLOB, video_url TEXT NOT NULL DEFAULT ''
+  );
+  CREATE TABLE IF NOT EXISTS daily_visitors (
+    day TEXT NOT NULL, browser_id TEXT NOT NULL,
+    PRIMARY KEY (day, browser_id)
+  );
+  CREATE TABLE IF NOT EXISTS site_settings (key TEXT PRIMARY KEY);
+  CREATE TABLE IF NOT EXISTS attachments (
+    section TEXT NOT NULL, owner TEXT NOT NULL, kind TEXT NOT NULL,
+    mime TEXT, contents BLOB, url TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (section, owner, kind)
+  );
+  CREATE TRIGGER IF NOT EXISTS remove_media_attachments AFTER DELETE ON media BEGIN
+    DELETE FROM attachments WHERE section = 'gallery' AND owner = OLD.id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS remove_news_attachments AFTER DELETE ON news BEGIN
+    DELETE FROM attachments WHERE section = 'news' AND owner = OLD.id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS remove_ad_attachments AFTER DELETE ON advertisement BEGIN
+    DELETE FROM attachments WHERE section = 'ad' AND owner = CAST(OLD.id AS TEXT);
+  END;
+`);
+for (const [table, column, definition] of [
+  ['media', 'hidden', 'INTEGER NOT NULL DEFAULT 0'],
+  ['media', 'description', "TEXT NOT NULL DEFAULT ''"],
+  ['media', 'preview', 'BLOB'],
+  ['media', 'youtube_id', 'TEXT'],
+  ['media', 'donation_bank', "TEXT NOT NULL DEFAULT ''"],
+  ['media', 'donation_holder', "TEXT NOT NULL DEFAULT ''"],
+  ['media', 'donation_account', "TEXT NOT NULL DEFAULT ''"],
+  ['orders', 'status', "TEXT NOT NULL DEFAULT 'new'"],
+  ['products', 'cover_id', 'TEXT'],
+  ['products', 'hidden', 'INTEGER NOT NULL DEFAULT 0'],
+  ['products', 'youtube_id', 'TEXT'],
+  ['news', 'hidden', 'INTEGER NOT NULL DEFAULT 0'],
+  ['advertisement', 'hidden', 'INTEGER NOT NULL DEFAULT 0'],
+]) {
+  if (!database.prepare('PRAGMA table_info(' + table + ')').all().some((field) => field.name === column)) {
+    database.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + column + ' ' + definition);
+  }
+}
+if (!database.prepare("SELECT 1 FROM site_settings WHERE key = 'catalog_initialized'").get()) {
+  if (!database.prepare('SELECT 1 FROM products LIMIT 1').get()) {
+    const starterCatalog = JSON.parse(readFileSync(resolve(root, 'catalog.json'), 'utf8').replace(/^\uFEFF/, ''));
+    const insert = database.prepare('INSERT INTO products (id,name,description,price) VALUES (?, ?, ?, ?)');
+    for (const item of starterCatalog) insert.run(item.id, item.name, item.description, item.price);
+  }
+  database.prepare("INSERT INTO site_settings (key) VALUES ('catalog_initialized')").run();
+}
+for (const {id} of database.prepare('SELECT id FROM products WHERE image IS NOT NULL').all()) {
+  const photoId = randomUUID();
+  database.prepare(`
+    INSERT INTO product_photos (id, product_id, mime, contents)
+    SELECT ?, id, image_mime, image FROM products WHERE id = ?
+  `).run(photoId, id);
+  database.prepare('UPDATE products SET cover_id = COALESCE(cover_id, ?), image_mime = NULL, image = NULL WHERE id = ?')
+    .run(photoId, id);
+}
+database.exec('COMMIT');
+
+const orderStatuses = new Set(['new', 'confirmed', 'completed', 'cancelled']);
+const advice = new Map([
+  ['moon', {
+    title:'Сарыг ажиглах',
+    summary:'Сарны гэрэл, сүүдрийн зааг дээр тогоо, уулсын өндөр нам илүү тод харагддаг.',
+    body:'Сар хавирган эсвэл тал хэлбэртэй үед гэрэл, сүүдрийн заагийг бага өсгөлтөөр хайгаарай. Дараа нь дурангаа тогтвортой байрлуулж, нэг тогоонд анхаарлаа төвлөрүүлэн ажиглалтаа тэмдэглээрэй.',
+  }],
+  ['star-photos', {
+    title:'Одыг зургаар буулгах',
+    summary:'Шөнийн тэнгэрийн зураг авахад тогтвортой суурь ба зөв фокус чухал.',
+    body:'Камераа тогтвортой сууринд бэхлээд гар тохиргоонд шилжүүлээрэй. Тод од дээр дэлгэцээ томруулж фокус тааруулна. Туршилтын кадраа томруулж шалгаад од зураас болсон бол хөшигний хугацааг богиносгоорой.',
+  }],
+  ['telescopes', {
+    title:'Дурангаа сонгох',
+    summary:'Ажиглах биет, дурангийн диаметр, суурийн тогтвортой байдлыг харгалзаарай.',
+    body:'Сар, гараг ажиглахад байрлуулахад хялбар дуран тохиромжтой. Бүдэг биетүүдийг харахад том диаметр, харанхуй тэнгэр хэрэгтэй. Дурангаар Нарыг ажиглах бол урд амсарт зориулагдсан нарны шүүлтүүр хэрэглэнэ.',
+  }],
+  ['meteor-showers', {
+    title:'Солирын бороо ажиглах',
+    summary:'Хотын гэрлээс хол, тэнгэр өргөн харагдах газраас солирын бороог нүдээрээ ажиглаарай.',
+    body:'Ажиглах солирын борооны оргил хугацаа, үүлшил, Сар хэзээ жаргахыг урьдчилан шалгаарай. Сарны гэрэл багатай, тэнгэр цэлмэг шөнө бүдэг солир ч илүү сайн харагдана.\n\nХотын гэрлээс хол, тэнгэрийн хаяа халхлагдаагүй газар сонгоорой. Нүдээ харанхуйд дасгахын тулд 20–30 минут хүлээж, утасны тод дэлгэцээс зайлсхий.\n\nДулаан хувцаслаж, дээш харахад тухтай суух эсвэл хэвтэх зүйл авч яваарай. Солир тэнгэрийн өөр өөр хэсэгт үзэгдэж болох тул харах хүрээгээ өргөн байлгаж, энгийн нүдээрээ ажиглаарай.',
+    source:'https://science.nasa.gov/solar-system/meteors-meteorites/lyrids/',
+  }],
+]);
+const youtubeHosts = new Set(['youtu.be','youtube.com','www.youtube.com','m.youtube.com']);
+const sampleImages = new Map([
+  ['sample-moon', 'assets/moon.png'],
+  ['sample-nebula', 'assets/nebula.png'],
+]);
+const samplePreviews = new Map();
+const adminTextBytes = 8 * 1024 * 1024;
+const maxMediaBytes = 50 * 1024 * 1024;
+const maxImageBytes = 50 * 1024 * 1024;
+const maxAudioBytes = 20 * 1024 * 1024;
+const adBanner = {width:1200,height:300,maxBytes:2 * 1024 * 1024};
+const attachmentBytes = maxImageBytes + maxMediaBytes;
+const galleryFormBytes = attachmentBytes + maxAudioBytes + adminTextBytes;
+const adminPassword = process.argv[2] === 'orders' ? null : loadAdminPassword();
+const assistantPasswords = process.argv[2] === 'orders' ? new Map() : new Map(
+  ['assistant1', 'assistant2'].map((account) => [account, loadAdminPassword(account + '-password.json')])
+);
+const scryptAsync = promisify(scrypt);
+const sessions = new Map();
+const sessionLifetime = 8 * 60 * 60 * 1000;
+let activeLogins = 0;
+const visitorDate = new Intl.DateTimeFormat('sv-SE', {
+  timeZone:'Asia/Ulaanbaatar', year:'numeric', month:'2-digit', day:'2-digit',
+});
+let activeVisitorDay;
+
+if (process.argv[2] === 'orders') {
+  const orders = database.prepare('SELECT * FROM orders ORDER BY rowid DESC').all();
+  console.log(JSON.stringify(orders.map((order) => ({...order, items: JSON.parse(order.items)})), null, 2));
+  database.close();
+} else {
+  const port = Number(process.env.PORT || 4173);
+  const host = process.env.ASTROMN_HOST || '127.0.0.1';
+  createServer(handleRequest).listen(port, host, () => {
+    console.log('AstroMN http://' + host + ':' + port);
+  });
+}
+
+function loadAdminPassword(filename = 'admin-password.json') {
+  let config;
+  try {
+    config = JSON.parse(readFileSync(resolve(data, filename), 'utf8'));
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+  if (!/^[a-f0-9]{32}$/.test(config?.salt) || !/^[a-f0-9]{64}$/.test(config?.hash)) {
+    throw new Error('Invalid AstroMN admin password configuration.');
+  }
+  return {salt:Buffer.from(config.salt,'hex'), hash:Buffer.from(config.hash,'hex')};
+}
+
+function json(response, status, body) {
+  response.writeHead(status, {'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store'});
+  response.end(JSON.stringify(body));
+}
+
+function fail(status, message) {
+  throw Object.assign(new Error(message), {status});
+}
+
+async function readBody(request, maximum) {
+  if (Number(request.headers['content-length']) > maximum) {
+    request.resume();
+    fail(413, 'Файл эсвэл хүсэлтийн хэмжээ хэтэрсэн байна.');
+  }
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of request.iterator({destroyOnReturn:false})) {
+    length += chunk.length;
+    if (length > maximum) {
+      request.resume();
+      fail(413, 'Файл эсвэл хүсэлтийн хэмжээ хэтэрсэн байна.');
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks, length);
+}
+
+function requireText(input, maximum, label) {
+  if (typeof input !== 'string' || !input.trim() || input.trim().length > maximum) {
+    fail(400, label + ' талбарыг шалгана уу.');
+  }
+  return input.trim();
+}
+
+function optionalText(input, maximum, label) {
+  if (input == null || (typeof input === 'string' && !input.trim())) return '';
+  return requireText(input, maximum, label);
+}
+
+function optionalLink(input) {
+  const value = optionalText(input, 500, 'Холбоос');
+  if (!value) return '';
+  let url;
+  try { url = new URL(value); } catch { fail(400, 'Холбоосын хаягийг шалгана уу.'); }
+  if (url.protocol !== 'https:' || url.username || url.password) fail(400, 'https:// холбоос оруулна уу.');
+  return url.href;
+}
+
+function youtubeId(input) {
+  const link = optionalLink(input);
+  if (!link) return null;
+  const id = youtubeVideoId(new URL(link));
+  if (!id) fail(400, 'YouTube видеоны холбоосыг шалгана уу.');
+  return id;
+}
+
+function youtubeVideoId(url) {
+  let id;
+  if (url.hostname === 'youtu.be') id = /^\/([^/]+)\/?$/.exec(url.pathname)?.[1];
+  else if (youtubeHosts.has(url.hostname)) {
+    id = url.pathname === '/watch' ? url.searchParams.get('v') : /^\/(?:shorts|live|embed)\/([^/]+)\/?$/.exec(url.pathname)?.[1];
+  }
+  return !url.port && /^[a-zA-Z0-9_-]{11}$/.test(id || '') ? id : null;
+}
+
+function mediaDetails(value) {
+  const description = optionalText(value.description, Infinity, 'Тайлбар');
+  const bank = optionalText(value.bank, 60, 'Банк');
+  const holder = optionalText(value.holder, 80, 'Данс эзэмшигч');
+  const account = optionalText(value.account, 40, 'Дансны дугаар');
+  if ((bank || holder || account) && (!bank || !holder || !/^[a-zA-Z0-9][a-zA-Z0-9 -]{3,39}$/.test(account))) {
+    fail(400, 'Банк, данс эзэмшигч, дансны дугаарыг бүрэн оруулна уу.');
+  }
+  return {description, bank, holder, account};
+}
+
+function detectMime(bytes) {
+  if (bytes.subarray(0, 3).equals(Buffer.from([255,216,255]))) return 'image/jpeg';
+  if (bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) return 'image/png';
+  if (bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
+  if (bytes.toString('ascii', 4, 8) === 'ftyp') return 'video/mp4';
+  if (bytes.subarray(0, 4).equals(Buffer.from([26,69,223,163]))) return 'video/webm';
+  return '';
+}
+
+function playable(request, response, mime, length, send) {
+  const headers = {'Content-Type':mime, 'Accept-Ranges':'bytes', 'X-Content-Type-Options':'nosniff'};
+  const range = request.headers.range;
+  let start = 0;
+  let end = length - 1;
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (match) {
+      if (match[1]) {
+        start = Number(match[1]);
+        if (match[2]) end = Math.min(Number(match[2]), end);
+      } else if (match[2]) {
+        start = Math.max(length - Number(match[2]), 0);
+      }
+    }
+    if (!match || (!match[1] && !match[2]) || start > end || start >= length) {
+      response.writeHead(416, {...headers, 'Content-Range':'bytes */' + length});
+      response.end();
+      return;
+    }
+    headers['Content-Range'] = 'bytes ' + start + '-' + end + '/' + length;
+  }
+  response.writeHead(range ? 206 : 200, {...headers, 'Content-Length':end - start + 1});
+  if (request.method === 'HEAD') response.end();
+  else send(start, end);
+}
+
+const publicFiles = {
+  '/':['index.html','text/html; charset=utf-8'],
+  '/index.html':['index.html','text/html; charset=utf-8'],
+  '/style.css':['style.css','text/css; charset=utf-8'],
+  '/app.js':['app.js','text/javascript; charset=utf-8'],
+  '/assets/quiet-space.jpg':['assets/quiet-space.jpg','image/jpeg'],
+  '/admin-login':['admin.html','text/html; charset=utf-8'],
+  '/admin.js':['admin.js','text/javascript; charset=utf-8'],
+  '/video.mp4':['video.mp4','video/mp4'],
+  '/hero-video':['video.mp4','video/mp4'],
+  '/assets/Roboto.ttf':['assets/Roboto.ttf','font/ttf'],
+};
+
+function mediaEntry({id, title, author, type, youtube_id}) {
+  return {id, title, author, type, youtubeId:youtube_id, src:youtube_id ? null : '/media/' + id};
+}
+
+function galleryEntry(row, type = row.type) {
+  const entry = mediaEntry(row);
+  if (row.type === type) return entry;
+  const {imageSrc,video} = attachmentInfo('gallery', row.id);
+  if (type === 'image') return {...entry,type,src:imageSrc,youtubeId:null};
+  return {...entry,type,src:video.url,youtubeId:video.id || null};
+}
+
+function newsEntry(item) {
+  return {...item, ...attachmentInfo('news', item.id)};
+}
+
+function isMultipart(request) {
+  return (request.headers['content-type'] || '').startsWith('multipart/form-data;');
+}
+
+async function readNewsInput(request) {
+  if (!isMultipart(request)) return {input:await readJson(request, adminTextBytes)};
+  const form = await readForm(request, galleryFormBytes);
+  return {input:Object.fromEntries(form),image:await readAttachment(form, 'image'),
+    video:await readVideoAttachment(form),audio:await readAudio(form)};
+}
+
+async function makeGalleryPreview(bytes) {
+  try {
+    return await sharp(bytes).autoOrient()
+      .resize({width:1280, height:1280, fit:'inside', withoutEnlargement:true})
+      .webp({quality:82}).toBuffer();
+  } catch {
+    fail(415, 'Зургийг дэлгэцийн хувилбарт хөрвүүлж чадсангүй.');
+  }
+}
+
+async function serveGalleryPreview(request, response, id) {
+  let preview;
+  if (sampleImages.has(id)) {
+    if (!samplePreviews.has(id)) {
+      samplePreviews.set(id, makeGalleryPreview(readFileSync(resolve(root, sampleImages.get(id)))));
+    }
+    preview = await samplePreviews.get(id);
+  } else {
+    const findPreview = database.prepare("SELECT preview FROM media WHERE id = ? AND type = 'image' AND hidden = 0");
+    const row = findPreview.get(id);
+    if (!row) fail(404, 'Зураг олдсонгүй.');
+    preview = row.preview;
+    if (!preview) {
+      const {contents} = database.prepare('SELECT contents FROM media WHERE id = ?').get(id);
+      const generated = await makeGalleryPreview(Buffer.from(contents));
+      database.prepare('UPDATE media SET preview = ? WHERE id = ? AND hidden = 0 AND preview IS NULL').run(generated, id);
+      preview = findPreview.get(id)?.preview;
+      if (!preview) fail(404, 'Зураг олдсонгүй.');
+    }
+  }
+  response.setHeader('Cache-Control', 'no-store');
+  return playable(request, response, 'image/webp', preview.length, (start, end) => {
+    response.end(preview.subarray(start, end + 1));
+  });
+}
+
+function getAd(includeHidden = false) {
+  const ad = database.prepare('SELECT title,body,link,hidden FROM advertisement WHERE id = 1 AND (hidden = 0 OR ?)')
+    .get(Number(includeHidden));
+  if (!ad) return null;
+  const attachments = attachmentInfo('ad', '1');
+  const linkVideo = ad.link ? linkedVideo(ad.link, false) : null;
+  return {...ad, ...attachments, video:attachments.video || (linkVideo?.type !== 'link' ? linkVideo : null)};
+}
+
+function visitorDay() {
+  const day = visitorDate.format(new Date());
+  if (activeVisitorDay !== day) {
+    database.prepare('DELETE FROM daily_visitors WHERE day < ?').run(day);
+    activeVisitorDay = day;
+  }
+  return day;
+}
+
+function recordVisit(request, response) {
+  const day = visitorDay();
+  const saved = /(?:^|;\s*)astromn_visit=(\d{4}-\d{2}-\d{2})\.([A-Za-z0-9_-]{22})(?=;|$)/
+    .exec(request.headers.cookie || '');
+  const sameDay = saved?.[1] === day;
+  const browserId = sameDay ? saved[2] : randomBytes(16).toString('base64url');
+  database.prepare('INSERT OR IGNORE INTO daily_visitors (day,browser_id) VALUES (?, ?)').run(day, browserId);
+  if (!sameDay) {
+    response.setHeader('Set-Cookie', 'astromn_visit=' + day + '.' + browserId + '; Path=/; Max-Age=86400; HttpOnly; SameSite=Lax');
+  }
+}
+
+function todayVisits() {
+  return database.prepare('SELECT COUNT(*) AS count FROM daily_visitors WHERE day = ?').get(visitorDay());
+}
+
+function adviceList() {
+  return [...advice].map(([id, {title, summary}]) => ({id, title, summary}));
+}
+
+function getAdviceMedia(id) {
+  const saved = database.prepare(`
+    SELECT image_url AS imageUrl, image IS NOT NULL AS hasImage, video_url AS videoUrl
+    FROM advice_media WHERE id = ?
+  `).get(id);
+  return {
+    imageUrl:saved?.imageUrl || '',
+    imageSrc:saved?.hasImage ? '/advice-images/' + id : saved?.imageUrl || '',
+    videoUrl:saved?.videoUrl || '',
+    videoFile:attachmentInfo('advice', id).video?.url || '',
+  };
+}
+
+function linkedVideo(url, strict = true) {
+  if (!url) return null;
+  const parsed = new URL(url);
+  if (youtubeHosts.has(parsed.hostname)) {
+    const id = strict ? youtubeId(url) : youtubeVideoId(parsed);
+    if (id) return {type:'youtube', id, url};
+  }
+  return {type:/\.(?:mp4|webm)$/i.test(parsed.pathname) ? 'file' : 'link', url};
+}
+
+function attachmentInfo(section, owner) {
+  const rows = database.prepare('SELECT kind,url FROM attachments WHERE section = ? AND owner = ?').all(section, owner);
+  const result = {imageSrc:'', video:null, videoUrl:''};
+  if (section === 'gallery' || section === 'news') result.audioSrc = '';
+  for (const {kind,url} of rows) {
+    const src = '/attachments/' + section + '/' + owner + '/' + kind;
+    if (kind === 'image') result.imageSrc = src;
+    else if (kind === 'audio') result.audioSrc = src;
+    else {
+      result.videoUrl = url;
+      result.video = url ? linkedVideo(url) : {type:'file',url:src};
+    }
+  }
+  return result;
+}
+
+async function readAudio(form) {
+  const file = form?.get('audio');
+  if (!(file instanceof File) || !file.size) return null;
+  if (file.size > maxAudioBytes) fail(413, 'Аудио файл 20 МБ-аас хэтэрсэн байна.');
+  const bytes = Buffer.from(await file.arrayBuffer());
+  const wav = bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WAVE';
+  const mp3 = bytes.toString('ascii', 0, 3) === 'ID3' ||
+    (bytes[0] === 0xff && (bytes[1] & 0xe6) === 0xe2 && (bytes[2] & 0xf0) > 0 && (bytes[2] & 0xf0) < 0xf0);
+  if (wav) return {bytes, mime:'audio/wav'};
+  if (mp3) return {bytes, mime:'audio/mpeg'};
+  const type = file.type.split(';')[0];
+  if (type === 'audio/webm' && detectMime(bytes) === 'video/webm') return {bytes, mime:type};
+  if (type === 'audio/mp4' && detectMime(bytes) === 'video/mp4') return {bytes, mime:type};
+  if (type === 'audio/ogg' && bytes.toString('ascii', 0, 4) === 'OggS') return {bytes, mime:type};
+  fail(415, 'MP3 эсвэл WAV аудио файл сонгоно уу.');
+}
+
+async function readAttachment(form, kind, name = kind, limit = kind === 'image' ? maxImageBytes : maxMediaBytes) {
+  const file = form?.get(name);
+  if (!(file instanceof File) || !file.size) return null;
+  if (file.size > limit) fail(413, 'Файлын хэмжээ ' + limit / 1048576 + ' МБ-аас хэтэрсэн байна.');
+  const bytes = Buffer.from(await file.arrayBuffer());
+  const mime = detectMime(bytes);
+  if (!mime.startsWith(kind + '/') || (file.type && file.type !== mime && file.type !== 'application/octet-stream')) {
+    fail(415, kind === 'image' ? 'JPEG, PNG эсвэл WebP зураг сонгоно уу.' : 'MP4 эсвэл WebM видео сонгоно уу.');
+  }
+  return {bytes,mime};
+}
+
+async function readVideoAttachment(form, urlName = 'videoUrl') {
+  const file = await readAttachment(form, 'video');
+  const url = optionalLink(form?.get(urlName));
+  if (file && url) fail(400, 'Видео файл эсвэл видеоны холбоосын аль нэгийг оруулна уу.');
+  if (url) linkedVideo(url);
+  return file || (url ? {url} : null);
+}
+
+function saveAttachment(section, owner, kind, asset, remove = false) {
+  if (asset) {
+    database.prepare(`
+      INSERT INTO attachments (section,owner,kind,mime,contents,url) VALUES (?,?,?,?,?,?)
+      ON CONFLICT(section,owner,kind) DO UPDATE SET mime=excluded.mime, contents=excluded.contents, url=excluded.url
+    `).run(section, owner, kind, asset.mime || null, asset.bytes || null, asset.url || '');
+  } else if (remove) {
+    database.prepare('DELETE FROM attachments WHERE section = ? AND owner = ? AND kind = ?').run(section, owner, kind);
+  }
+}
+
+function withTransaction(save) {
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    const result = save();
+    database.exec('COMMIT');
+    return result;
+  } catch (error) {
+    database.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+function serveAttachment(request, response, section, owner, kind) {
+  const visible = {
+    gallery:() => database.prepare('SELECT 1 FROM media WHERE id = ? AND hidden = 0').get(owner),
+    news:() => database.prepare('SELECT 1 FROM news WHERE id = ? AND hidden = 0').get(owner),
+    advice:() => advice.has(owner),
+    ad:() => owner === '1' && getAd(),
+  };
+  if (!visible[section]()) fail(404, 'Файл олдсонгүй.');
+  const row = database.prepare('SELECT mime,length(contents) AS size FROM attachments WHERE section=? AND owner=? AND kind=?')
+    .get(section, owner, kind);
+  if (!row?.size) fail(404, 'Файл олдсонгүй.');
+  response.setHeader('Cache-Control', 'no-store');
+  return playable(request, response, row.mime, row.size, (start, end) => {
+    const chunk = database.prepare('SELECT substr(contents, ?, ?) AS bytes FROM attachments WHERE section=? AND owner=? AND kind=?')
+      .get(start + 1, end - start + 1, section, owner, kind);
+    response.end(chunk.bytes);
+  });
+}
+
+function productEntry({id, name, description, price, cover_id, hidden}) {
+  return {id, name, description, price, hidden:Boolean(hidden), coverId:cover_id, image:cover_id ? '/product-images/' + id : null};
+}
+
+function listProducts(includeHidden = false) {
+  return database.prepare('SELECT id,name,description,price,cover_id,hidden FROM products WHERE hidden = 0 OR ? ORDER BY rowid')
+    .all(Number(includeHidden)).map(productEntry);
+}
+
+function getProduct(id, includeHidden = false) {
+  const item = database.prepare('SELECT id,name,description,price,cover_id,hidden,youtube_id FROM products WHERE id = ? AND (hidden = 0 OR ?)')
+    .get(id, Number(includeHidden));
+  if (!item) fail(404, 'Дуран олдсонгүй.');
+  const images = database.prepare(`
+    SELECT id FROM product_photos WHERE product_id = ? ORDER BY (id = ?) DESC, rowid
+  `).all(id, item.cover_id).map((photo) => ({id:photo.id, src:'/product-images/' + id + '/' + photo.id}));
+  return {...productEntry(item), images, youtubeId:item.youtube_id};
+}
+
+function serveProductPhoto(request, response, productId, photoId, includeHidden = false) {
+  const row = database.prepare(`
+    SELECT photo.id, photo.mime, length(photo.contents) AS size
+    FROM products AS item JOIN product_photos AS photo ON photo.product_id = item.id
+    WHERE item.id = ? AND photo.id = COALESCE(?, item.cover_id) AND (item.hidden = 0 OR ?)
+  `).get(productId, photoId || null, Number(includeHidden));
+  if (!row) fail(404, 'Зураг олдсонгүй.');
+  response.setHeader('Cache-Control', 'no-store');
+  return playable(request, response, row.mime, row.size, (start, end) => {
+    const portion = database.prepare('SELECT substr(contents, ?, ?) AS bytes FROM product_photos WHERE id = ?')
+      .get(start + 1, end - start + 1, row.id);
+    response.end(portion.bytes);
+  });
+}
+
+async function handleRequest(request, response) {
+  try {
+    const path = new URL(request.url, 'http://localhost').pathname;
+    const method = request.method;
+    if (method === 'POST' || method === 'PATCH' || method === 'DELETE') {
+      const origin = request.headers.origin;
+      if (origin && new URL(origin).host !== request.headers.host) fail(403, 'Хүсэлтийг энэ сайтаас илгээнэ үү.');
+    }
+    if (path.startsWith('/api/admin/')) return await handleAdmin(request, response, path);
+    if (method === 'POST') {
+      if (path === '/api/shared-videos') {
+        const form = await readForm(request, maxMediaBytes);
+        const title = requireText(form.get('title'), 80, 'Видеоны нэр');
+        const video = await readAttachment(form, 'video');
+        if (!video) fail(400, 'Видео файл сонгоно уу.');
+        const id = randomUUID();
+        database.prepare('INSERT INTO shared_videos (id,title,mime,contents) VALUES (?, ?, ?, ?)')
+          .run(id, title, video.mime, video.bytes);
+        return json(response, 201, {id,title,src:'/shared-video/' + id});
+      }
+      if (path === '/api/media') {
+        response.setHeader('Allow', 'GET');
+        return json(response, 405, {error:'Галерейд зөвхөн админ нийтэлнэ.'});
+      }
+      if (path === '/api/orders') return await placeOrder(request, response);
+      const galleryComment = /^\/api\/media\/([0-9a-f-]{36}|sample-[a-z]+)\/comments$/.exec(path);
+      if (galleryComment) return await addGalleryComment(request, response, galleryComment[1]);
+      const comments = /^\/api\/products\/([a-z0-9-]{1,50})\/comments$/.exec(path);
+      if (comments) return await addProductComment(request, response, comments[1]);
+    }
+    const sharedInfo = /^\/api\/shared-videos\/([a-f0-9-]{36})$/.exec(path);
+    if (method === 'GET' && sharedInfo) {
+      const row = database.prepare('SELECT id,title FROM shared_videos WHERE id = ?').get(sharedInfo[1]);
+      if (!row) fail(404, 'Видео олдсонгүй.');
+      return json(response, 200, {...row,src:'/shared-video/' + row.id});
+    }
+    if (method === 'GET' && path === '/api/health') return json(response, 200, {app:'astromn'});
+    if (method === 'GET' && path === '/catalog.json') return json(response, 200, listProducts());
+    const product = /^\/api\/products\/([a-z0-9-]{1,50})$/.exec(path);
+    if (method === 'GET' && product) {
+      const item = getProduct(product[1]);
+      const comments = database.prepare(`
+        SELECT id,author,body,created FROM product_comments WHERE product_id = ? ORDER BY rowid DESC
+      `).all(item.id);
+      return json(response, 200, {...item, comments});
+    }
+    if (method === 'GET' && path === '/api/news') {
+      const news = database.prepare('SELECT * FROM news WHERE hidden = 0 ORDER BY rowid DESC LIMIT 50').all();
+      return json(response, 200, news.map(newsEntry));
+    }
+    if (method === 'GET' && path === '/api/ad') return json(response, 200, getAd());
+    if (method === 'GET' && path === '/api/advice') return json(response, 200, adviceList());
+    const adviceArticle = /^\/api\/advice\/([a-z-]+)$/.exec(path);
+    if (method === 'GET' && adviceArticle) {
+      const id = adviceArticle[1];
+      const article = advice.get(id);
+      if (!article) fail(404, 'Зөвлөгөө олдсонгүй.');
+      const {imageSrc, videoUrl, videoFile} = getAdviceMedia(id);
+      return json(response, 200, {...article, imageSrc, video:videoFile ? {type:'file',url:videoFile} : linkedVideo(videoUrl)});
+    }
+    if (method === 'GET' && path === '/api/hero-videos') {
+      const rows = database.prepare('SELECT id,name FROM hero_videos ORDER BY id').all();
+      return json(response, 200, rows.length
+        ? rows.map(({id,name}) => ({src:'/hero-video/' + id,name}))
+        : [{src:'/hero-video',name:'Шөнийн тэнгэр'}]);
+    }
+    if (method === 'GET' && path === '/api/media') {
+      const byType = database.prepare(`
+        SELECT id,title,author,type,youtube_id FROM media
+        WHERE hidden = 0 AND (type = ? OR EXISTS (
+          SELECT 1 FROM attachments WHERE section = 'gallery' AND owner = media.id AND kind = ?
+        )) ORDER BY rowid DESC LIMIT 60
+      `);
+      return json(response, 200, ['image','video'].flatMap((type) =>
+        byType.all(type,type).map((row) => galleryEntry(row, type))));
+    }
+    const details = /^\/api\/media\/([0-9a-f-]{36}|sample-[a-z]+)$/.exec(path);
+    if (method === 'GET' && details) {
+      const id = details[1];
+      const entry = sampleImages.has(id) ? {type:'image'} : database.prepare(`
+        SELECT id,title,author,type,youtube_id,description, donation_bank AS bank, donation_holder AS holder, donation_account AS account
+        FROM media WHERE id = ? AND hidden = 0
+      `).get(id);
+      if (!entry) fail(404, 'Нийтлэл олдсонгүй.');
+      if (entry.id) Object.assign(entry, {primary:mediaEntry(entry)}, attachmentInfo('gallery', id));
+      if (entry.type === 'image' || entry.imageSrc) {
+        const comments = database.prepare(`
+          SELECT id,author,body,created FROM gallery_comments WHERE photo_id = ? ORDER BY rowid DESC
+        `).all(id);
+        return json(response, 200, {...entry, comments});
+      }
+      return json(response, 200, entry);
+    }
+    if (method === 'GET' || method === 'HEAD') {
+      const shared = /^\/shared-video\/([a-f0-9-]{36})$/.exec(path);
+      if (shared) {
+        const row = database.prepare('SELECT id,mime,length(contents) AS size FROM shared_videos WHERE id = ?').get(shared[1]);
+        if (!row) fail(404, 'Видео олдсонгүй.');
+        response.setHeader('Cache-Control', 'private, no-store');
+        return playable(request, response, row.mime, row.size, (start, end) => {
+          const chunk = database.prepare('SELECT substr(contents, ?, ?) AS bytes FROM shared_videos WHERE id = ?')
+            .get(start + 1, end - start + 1, row.id);
+          response.end(chunk.bytes);
+        });
+      }
+      const attachment = /^\/attachments\/(gallery|news|advice|ad)\/([a-z0-9-]+)\/(image|video|audio)$/.exec(path);
+      if (attachment) return serveAttachment(request, response, ...attachment.slice(1));
+      const adviceImage = /^\/advice-images\/([a-z-]+)$/.exec(path);
+      if (adviceImage) {
+        const row = database.prepare('SELECT image_mime, image FROM advice_media WHERE id = ? AND image IS NOT NULL')
+          .get(adviceImage[1]);
+        if (!row) fail(404, 'Зураг олдсонгүй.');
+        response.setHeader('Cache-Control', 'no-store');
+        return playable(request, response, row.image_mime, row.image.length, (start, end) => {
+          response.end(row.image.subarray(start, end + 1));
+        });
+      }
+      const heroClip = /^\/hero-video\/(\d+)$/.exec(path);
+      if (path === '/hero-video' || heroClip) {
+        response.setHeader('Cache-Control', 'no-store');
+        const active = database.prepare(`
+          SELECT id,mime,length(contents) AS size FROM hero_videos
+          WHERE id = COALESCE(?, (SELECT min(id) FROM hero_videos))
+        `).get(heroClip?.[1] ?? null);
+        if (active) return playable(request, response, active.mime, active.size, (start, end) => {
+          const chunk = database.prepare('SELECT substr(contents, ?, ?) AS bytes FROM hero_videos WHERE id = ?')
+            .get(start + 1, end - start + 1, active.id);
+          response.end(chunk.bytes);
+        });
+        if (heroClip) fail(404, 'Видео олдсонгүй.');
+      }
+      if (Object.hasOwn(publicFiles, path)) {
+        const [name, mime] = publicFiles[path];
+        const file = resolve(root, name);
+        if (path === '/' || path === '/index.html') {
+          response.setHeader('Cache-Control', 'no-store');
+          if (method === 'GET') recordVisit(request, response);
+        } else if (path === '/admin-login' || path === '/app.js' || path === '/admin.js' || path === '/style.css') {
+          response.setHeader('Cache-Control', 'no-cache');
+        }
+        return playable(request, response, mime, statSync(file).size, (start, end) => {
+          const stream = createReadStream(file, {start,end});
+          stream.on('error', () => response.destroy());
+          response.on('close', () => stream.destroy());
+          stream.pipe(response);
+        });
+      }
+      const productImage = /^\/product-images\/([a-z0-9-]{1,50})(?:\/([a-f0-9-]{36}))?$/.exec(path);
+      if (productImage) {
+        return serveProductPhoto(request, response, productImage[1], productImage[2]);
+      }
+      const media = /^\/media\/([0-9a-f-]{36}|sample-[a-z]+)$/.exec(path);
+      if (media) {
+        const id = media[1];
+        if (sampleImages.has(id)) return await serveGalleryPreview(request, response, id);
+        const row = database.prepare('SELECT type, mime, length(contents) AS size FROM media WHERE id = ? AND hidden = 0 AND youtube_id IS NULL').get(id);
+        if (!row) fail(404, 'Файл олдсонгүй.');
+        if (row.type === 'image') return await serveGalleryPreview(request, response, id);
+        response.setHeader('Cache-Control', 'no-store');
+        return playable(request, response, row.mime, row.size, (start, end) => {
+          const chunk = database.prepare('SELECT substr(contents, ?, ?) AS bytes FROM media WHERE id = ?').get(start + 1, end - start + 1, id);
+          response.end(chunk.bytes);
+        });
+      }
+    }
+    fail(404, 'Хуудас олдсонгүй.');
+  } catch (error) {
+    if (!error.status) console.error(error);
+    if (!response.headersSent) json(response, error.status || 500, {error:error.status ? error.message : 'Серверийн алдаа гарлаа.'});
+    else response.destroy();
+  }
+}
+
+async function handleAdmin(request, response, path) {
+  if (request.method === 'POST' && path === '/api/admin/login') {
+    return await signIn(request, response);
+  }
+  const authorization = request.headers.authorization || '';
+  const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
+  const session = sessions.get(token);
+  if (!session || session.expires <= Date.now()) {
+    sessions.delete(token);
+    fail(401, 'Админ хэсэгт дахин нэвтэрнэ үү.');
+  }
+  if (request.method === 'POST' && path === '/api/admin/logout') {
+    sessions.delete(token);
+    return json(response, 200, {signedOut:true});
+  }
+  if (session.account !== 'admin' && !(request.method === 'POST' && path === '/api/admin/media')) {
+    fail(403, 'Туслах админ зөвхөн зураг, видео нийтлэх эрхтэй.');
+  }
+  if (request.method === 'GET' && path === '/api/admin/visits') return json(response, 200, todayVisits());
+
+  if (request.method === 'GET' && path === '/api/admin/dashboard') {
+    const orders = database.prepare('SELECT * FROM orders ORDER BY rowid DESC').all()
+      .map((order) => ({...order, items:JSON.parse(order.items)}));
+    const media = database.prepare(`
+      SELECT id,title,author,type,hidden,description,youtube_id,
+        donation_bank AS bank, donation_holder AS holder, donation_account AS account
+      FROM media ORDER BY rowid DESC
+    `).all().map((row) => ({...row, ...mediaEntry(row), ...attachmentInfo('gallery', row.id)}));
+    const news = database.prepare('SELECT * FROM news ORDER BY rowid DESC').all().map(newsEntry);
+    const tips = adviceList().map(({id, title}) => ({id,title,...getAdviceMedia(id)}));
+    return json(response, 200, {orders, media, news, products:listProducts(true), ad:getAd(true), advice:tips, visits:todayVisits()});
+  }
+  if (request.method === 'POST' && path === '/api/admin/media') return await uploadMedia(request, response);
+  const tip = /^\/api\/admin\/advice\/([a-z-]+)$/.exec(path);
+  if (request.method === 'PATCH' && tip) return await saveAdviceMedia(request, response, tip[1]);
+  if (request.method === 'POST' && path === '/api/admin/hero-video') {
+    const form = await readForm(request, maxMediaBytes);
+    const file = form.get('file');
+    if (!(file instanceof File) || !file.size) fail(400, 'Видео файл сонгоно уу.');
+    if (file.size > maxMediaBytes) fail(413, 'Видео 50 МБ-аас хэтэрсэн байна.');
+    const bytes = Buffer.from(await file.arrayBuffer());
+    const mime = detectMime(bytes);
+    if (!mime.startsWith('video/') || (file.type && file.type !== mime)) fail(415, 'MP4 эсвэл WebM видео сонгоно уу.');
+    const {lastInsertRowid} = database.prepare('INSERT INTO hero_videos (mime,contents,name) VALUES (?, ?, ?)')
+      .run(mime, bytes, file.name);
+    return json(response, 200, {src:'/hero-video/' + lastInsertRowid});
+  }
+  if (request.method === 'POST' && path === '/api/admin/news') {
+    const {input,image,video,audio} = await readNewsInput(request);
+    const item = {
+      id:randomUUID(),
+      title:requireText(input?.title, 120, 'Гарчиг'),
+      summary:optionalText(input?.summary, Infinity, 'Товч мэдээ'),
+      body:(audio ? optionalText : requireText)(input?.body, Infinity, 'Мэдээний текст'),
+      source:optionalLink(input?.source),
+      created:new Date().toISOString(), hidden:0,
+    };
+    withTransaction(() => {
+      database.prepare('INSERT INTO news (id,title,summary,body,source,created) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(item.id, item.title, item.summary, item.body, item.source, item.created);
+      saveAttachment('news', item.id, 'image', image);
+      saveAttachment('news', item.id, 'video', video);
+      saveAttachment('news', item.id, 'audio', audio);
+    });
+    return json(response, 201, newsEntry(item));
+  }
+  const news = /^\/api\/admin\/news\/([0-9a-f-]{36})$/.exec(path);
+  if (news && request.method === 'PATCH') {
+    const {input,image,video,audio} = await readNewsInput(request);
+    if (typeof input?.hidden === 'boolean') {
+      database.prepare('UPDATE news SET hidden = ? WHERE id = ?').run(Number(input.hidden), news[1]);
+    } else {
+      withTransaction(() => {
+        const hasAudio = audio || (input.removeAudio !== 'on' && attachmentInfo('news', news[1]).audioSrc);
+        const changed = database.prepare('UPDATE news SET title = ?, summary = ?, body = ?, source = ? WHERE id = ?')
+          .run(requireText(input?.title,120,'Гарчиг'), optionalText(input?.summary,Infinity,'Товч мэдээ'),
+            (hasAudio ? optionalText : requireText)(input?.body,Infinity,'Мэдээний текст'),
+            optionalLink(input?.source), news[1]);
+        if (!changed.changes) fail(404, 'Мэдээ олдсонгүй.');
+        saveAttachment('news', news[1], 'image', image, input.removeImage === 'on');
+        saveAttachment('news', news[1], 'video', video, input.removeVideo === 'on');
+        saveAttachment('news', news[1], 'audio', audio, input.removeAudio === 'on');
+      });
+    }
+    const item = database.prepare('SELECT * FROM news WHERE id = ?').get(news[1]);
+    if (!item) fail(404, 'Мэдээ олдсонгүй.');
+    return json(response, 200, newsEntry(item));
+  }
+  if (news && request.method === 'DELETE') {
+    if (!database.prepare('DELETE FROM news WHERE id = ?').run(news[1]).changes) fail(404, 'Мэдээ олдсонгүй.');
+    return json(response, 200, {deleted:true});
+  }
+  if (request.method === 'DELETE' && path === '/api/admin/ad') {
+    database.prepare('DELETE FROM advertisement WHERE id = 1').run();
+    return json(response, 200, {deleted:true});
+  }
+  if (request.method === 'PATCH' && path === '/api/admin/ad') {
+    const form = isMultipart(request) ? await readForm(request, adBanner.maxBytes + maxMediaBytes + adminTextBytes) : null;
+    const input = form ? Object.fromEntries(form) : await readJson(request, adminTextBytes);
+    if (typeof input?.hidden === 'boolean') {
+      const result = database.prepare('UPDATE advertisement SET hidden = ? WHERE id = 1').run(Number(input.hidden));
+      if (!result.changes) fail(404, 'Реклам олдсонгүй.');
+      return json(response, 200, getAd(true));
+    }
+    const title = optionalText(input?.title, 100, 'Рекламны гарчиг');
+    const body = optionalText(input?.body, Infinity, 'Рекламны текст');
+    const link = optionalLink(input?.link);
+    const image = await readAttachment(form, 'image', 'image', adBanner.maxBytes);
+    const video = await readVideoAttachment(form);
+    if (video?.url && linkedVideo(video.url).type === 'link') {
+      fail(400, 'YouTube, MP4 эсвэл WebM видеоны холбоос оруулна уу.');
+    }
+    if (image) {
+      let dimensions;
+      try { dimensions = await sharp(image.bytes).metadata(); }
+      catch { fail(415, 'Рекламны зургийг уншиж чадсангүй.'); }
+      if (dimensions.width !== adBanner.width || dimensions.height !== adBanner.height ||
+          (dimensions.orientation && dimensions.orientation !== 1)) {
+        fail(400, 'Рекламны зураг 1200 × 300 пиксел хэмжээтэй байна.');
+      }
+    }
+    if (!title && (body || link || image || video)) fail(400, 'Рекламны гарчиг оруулна уу.');
+    if (!title) database.prepare('DELETE FROM advertisement WHERE id = 1').run();
+    else withTransaction(() => {
+      database.prepare(`
+        INSERT INTO advertisement (id,title,body,link) VALUES (1, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET title=excluded.title, body=excluded.body, link=excluded.link
+      `).run(title, body, link);
+      saveAttachment('ad', '1', 'image', image, input.removeImage === 'on');
+      saveAttachment('ad', '1', 'video', video, input.removeVideo === 'on');
+    });
+    return json(response, 200, getAd(true));
+  }
+  if (request.method === 'POST' && path === '/api/admin/products') return await saveProduct(request, response);
+  const product = /^\/api\/admin\/products\/([a-z0-9-]{1,50})$/.exec(path);
+  if (product) {
+    const id = product[1];
+    if (request.method === 'GET') return json(response, 200, getProduct(id, true));
+    if (request.method === 'DELETE') return json(response, 200, deleteProduct(id));
+    if (request.method === 'PATCH') {
+      if (request.headers['content-type']?.startsWith('multipart/form-data;')) {
+        return await saveProduct(request, response, id);
+      }
+      const input = await readJson(request);
+      if (typeof input?.hidden !== 'boolean') fail(400, 'Каталогийн төлөвийг шалгана уу.');
+      database.prepare('UPDATE products SET hidden = ? WHERE id = ?').run(Number(input.hidden), id);
+      return json(response, 200, getProduct(id, true));
+    }
+  }
+  const photo = /^\/api\/admin\/products\/([a-z0-9-]{1,50})\/photos\/([0-9a-f-]{36})$/.exec(path);
+  if (request.method === 'DELETE' && photo) {
+    return json(response, 200, deleteProductPhoto(photo[1], photo[2]));
+  }
+  if (request.method === 'GET' && photo) return serveProductPhoto(request, response, photo[1], photo[2], true);
+
+  const order = /^\/api\/admin\/orders\/([0-9a-f-]{36})$/.exec(path);
+  const media = /^\/api\/admin\/media\/([0-9a-f-]{36})$/.exec(path);
+  if (request.method === 'DELETE' && media) {
+    const result = database.prepare('DELETE FROM media WHERE id = ?').run(media[1]);
+    if (!result.changes) fail(404, 'Нийтлэл олдсонгүй.');
+    return json(response, 200, {deleted:true});
+  }
+  if (request.method !== 'PATCH' || (!order && !media)) fail(404, 'Хуудас олдсонгүй.');
+
+  const form = media && isMultipart(request) ? await readForm(request, galleryFormBytes) : null;
+  const update = form ? Object.fromEntries(form) : await readJson(request, media ? adminTextBytes : undefined);
+
+  if (order) {
+    if (!orderStatuses.has(update?.status)) fail(400, 'Захиалгын төлөв буруу байна.');
+    const result = database.prepare('UPDATE orders SET status = ? WHERE id = ?').run(update.status, order[1]);
+    if (!result.changes) fail(404, 'Захиалга олдсонгүй.');
+    return json(response, 200, {status:update.status});
+  }
+
+  const row = database.prepare(`
+    SELECT type,title,author,donation_bank AS bank,donation_holder AS holder,donation_account AS account
+    FROM media WHERE id = ?
+  `).get(media[1]);
+  if (!row) fail(404, 'Нийтлэл олдсонгүй.');
+  if (typeof update?.hidden === 'boolean') {
+    database.prepare('UPDATE media SET hidden = ? WHERE id = ?').run(Number(update.hidden), media[1]);
+    return json(response, 200, {hidden:update.hidden});
+  }
+  if (typeof update?.description !== 'string') fail(400, 'Тайлбарын мэдээллийг шалгана уу.');
+  const title = update.title === undefined ? row.title : requireText(update.title,80,'Бүтээлийн нэр');
+  const author = update.author === undefined ? row.author : requireText(update.author,60,'Зохиогчийн нэр');
+  const detail = mediaDetails({...row, ...update});
+  const kind = row.type === 'image' ? 'video' : 'image';
+  const asset = kind === 'video' ? await readVideoAttachment(form, 'youtube') : await readAttachment(form, kind);
+  if (asset?.url) youtubeId(asset.url);
+  const audio = await readAudio(form);
+  withTransaction(() => {
+    const changed = database.prepare(`
+      UPDATE media SET title = ?, author = ?, description = ?, donation_bank = ?, donation_holder = ?, donation_account = ? WHERE id = ?
+    `).run(title, author, detail.description, detail.bank, detail.holder, detail.account, media[1]);
+    if (!changed.changes) fail(404, 'Нийтлэл олдсонгүй.');
+    saveAttachment('gallery', media[1], kind, asset, update.removeAttachment === 'on');
+    saveAttachment('gallery', media[1], 'audio', audio, update.removeAudio === 'on');
+  });
+  json(response, 200, {title, author, ...detail, ...attachmentInfo('gallery', media[1])});
+}
+
+async function signIn(request, response) {
+  const {account = 'admin', password} = await readJson(request, 8192) || {};
+  if (account !== 'admin' && !assistantPasswords.has(account)) fail(401, 'Админы нууц үг буруу байна.');
+  const credentials = account === 'admin' ? adminPassword : assistantPasswords.get(account);
+  if (!credentials) fail(503, 'Админы нууц үг тохируулаагүй байна.');
+  if (typeof password !== 'string' || !password || password.length > 256) fail(401, 'Админы нууц үг буруу байна.');
+  if (activeLogins >= 4) fail(429, 'Түр хүлээгээд дахин нэвтэрнэ үү.');
+  activeLogins++;
+  try {
+    const actual = await scryptAsync(password, credentials.salt, credentials.hash.length);
+    if (!timingSafeEqual(actual, credentials.hash)) fail(401, 'Админы нууц үг буруу байна.');
+    const now = Date.now();
+    for (const [token, session] of sessions) if (session.expires <= now) sessions.delete(token);
+    const token = randomBytes(32).toString('base64url');
+    sessions.set(token, {expires:now + sessionLifetime, account});
+    return json(response, 200, {token, account});
+  } finally {
+    activeLogins--;
+  }
+}
+
+function deleteProduct(id) {
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    database.prepare('DELETE FROM product_photos WHERE product_id = ?').run(id);
+    if (!database.prepare('DELETE FROM products WHERE id = ?').run(id).changes) fail(404, 'Дуран олдсонгүй.');
+    database.exec('COMMIT');
+    return {deleted:true};
+  } catch (error) {
+    database.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+function deleteProductPhoto(productId, photoId) {
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    const deleted = database.prepare('DELETE FROM product_photos WHERE product_id = ? AND id = ?')
+      .run(productId, photoId);
+    if (!deleted.changes) fail(404, 'Энэ дурангийн зураг олдсонгүй.');
+    database.prepare(`
+      UPDATE products
+      SET cover_id = (SELECT id FROM product_photos WHERE product_id = ? ORDER BY rowid LIMIT 1)
+      WHERE id = ? AND cover_id = ?
+    `).run(productId, productId, photoId);
+    const item = getProduct(productId, true);
+    database.exec('COMMIT');
+    return item;
+  } catch (error) {
+    database.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+async function readJson(request, limit = 65536) {
+  const body = await readBody(request, limit);
+  try { return JSON.parse(body); }
+  catch { fail(400, 'Өөрчлөлтийн мэдээллийг шалгана уу.'); }
+}
+
+async function readComment(request) {
+  const input = await readJson(request, 16384);
+  return {
+    id:randomUUID(),
+    author:requireText(input?.author, 60, 'Харагдах нэр'),
+    body:requireText(input?.body, 1500, 'Сэтгэгдэл'),
+    created:new Date().toISOString(),
+  };
+}
+
+async function addProductComment(request, response, productId) {
+  const comment = await readComment(request);
+  const result = database.prepare(`
+    INSERT INTO product_comments (id,product_id,author,body,created)
+    SELECT ?, id, ?, ?, ? FROM products WHERE id = ? AND hidden = 0
+  `).run(comment.id, comment.author, comment.body, comment.created, productId);
+  if (!result.changes) fail(404, 'Дуран олдсонгүй.');
+  json(response, 201, comment);
+}
+
+async function addGalleryComment(request, response, photoId) {
+  const comment = await readComment(request);
+  const result = database.prepare(`
+    INSERT INTO gallery_comments (id,photo_id,author,body,created)
+    SELECT ?, ?, ?, ?, ? WHERE ? OR EXISTS (
+      SELECT 1 FROM media WHERE id = ? AND hidden = 0 AND (type = 'image' OR EXISTS (
+        SELECT 1 FROM attachments WHERE section = 'gallery' AND owner = media.id AND kind = 'image'
+      ))
+    )
+  `).run(comment.id, photoId, comment.author, comment.body, comment.created, Number(sampleImages.has(photoId)), photoId);
+  if (!result.changes) fail(404, 'Зураг олдсонгүй.');
+  json(response, 201, comment);
+}
+
+async function readForm(request, limit) {
+  const contentType = request.headers['content-type'] || '';
+  if (!contentType.startsWith('multipart/form-data;')) fail(415, 'Файл хавсаргана уу.');
+  const body = await readBody(request, limit + 65536);
+  try { return await new Response(body, {headers:{'Content-Type':contentType}}).formData(); }
+  catch { fail(400, 'Хавсаргасан файлыг уншиж чадсангүй.'); }
+}
+
+async function saveAdviceMedia(request, response, id) {
+  const tip = advice.get(id);
+  if (!tip) fail(404, 'Зөвлөгөө олдсонгүй.');
+  const limit = maxImageBytes;
+  const form = await readForm(request, attachmentBytes);
+  const file = form.get('image');
+  const hasFile = file instanceof File && file.size > 0;
+  const imageUrl = optionalLink(form.get('imageUrl'));
+  const videoUrl = optionalLink(form.get('videoUrl'));
+  const remove = form.get('removeImage') === 'on';
+  if (Number(hasFile) + Number(Boolean(imageUrl)) + Number(remove) > 1) {
+    fail(400, 'Нэг зураг сонгох, холбоос оруулах эсвэл зургийг хасах үйлдлээс нэгийг хийнэ үү.');
+  }
+  linkedVideo(videoUrl);
+  const video = await readAttachment(form, 'video');
+  if (video && videoUrl) fail(400, 'Видео файл эсвэл видеоны холбоосын аль нэгийг оруулна уу.');
+  let image = null;
+  let mime = null;
+  if (hasFile) {
+    if (file.size > limit) fail(413, 'Зураг 50 МБ-аас хэтэрсэн байна.');
+    image = Buffer.from(await file.arrayBuffer());
+    mime = detectMime(image);
+    if (!mime.startsWith('image/') || (file.type && file.type !== mime)) {
+      fail(415, 'JPEG, PNG эсвэл WebP зураг сонгоно уу.');
+    }
+  }
+  const replaceImage = Number(hasFile || Boolean(imageUrl) || remove);
+  withTransaction(() => {
+    database.prepare(`
+    INSERT INTO advice_media (id,image_url,image_mime,image,video_url) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      image_url = CASE WHEN ? THEN excluded.image_url ELSE advice_media.image_url END,
+      image_mime = CASE WHEN ? THEN excluded.image_mime ELSE advice_media.image_mime END,
+      image = CASE WHEN ? THEN excluded.image ELSE advice_media.image END,
+      video_url = excluded.video_url
+    `).run(id, imageUrl, mime, image, form.get('removeVideo') === 'on' ? '' : videoUrl, replaceImage, replaceImage, replaceImage);
+    saveAttachment('advice', id, 'video', video, Boolean(videoUrl) || form.get('removeVideo') === 'on');
+  });
+  json(response, 200, {id,title:tip.title,...getAdviceMedia(id)});
+}
+
+async function saveProduct(request, response, existingId) {
+  const limit = maxImageBytes;
+  const maxFiles = 8;
+  const form = await readForm(request, limit * maxFiles + adminTextBytes);
+  const name = requireText(form.get('name'), 100, 'Дурангийн нэр');
+  const description = requireText(form.get('description'), Infinity, 'Тайлбар');
+  const videoId = form.has('youtube') ? youtubeId(form.get('youtube')) : undefined;
+  const rawPrice = form.get('price');
+  const price = Number(rawPrice);
+  if (typeof rawPrice !== 'string' || !/^\d{1,9}$/.test(rawPrice) || price < 1) {
+    fail(400, 'Үнийг бүхэл төгрөгөөр оруулна уу.');
+  }
+
+  const legacyImage = form.get('image');
+  const files = [...form.getAll('images'), legacyImage].filter((file) => file instanceof File && file.size);
+  if (files.length > maxFiles) fail(400, 'Нэг удаад 8 хүртэл зураг оруулна уу.');
+  const uploads = [];
+  for (const image of files) {
+    if (image.size > limit) fail(413, 'Дурангийн зураг 50 МБ-аас хэтэрсэн байна.');
+    const bytes = Buffer.from(await image.arrayBuffer());
+    const mime = detectMime(bytes);
+    if (!mime.startsWith('image/') || image.type !== mime) fail(415, 'JPEG, PNG эсвэл WebP зураг сонгоно уу.');
+    uploads.push({id:randomUUID(), mime, bytes});
+  }
+
+  const id = existingId || randomUUID();
+  if (!existingId && !uploads.length) fail(400, 'Дурангийн зураг сонгоно уу.');
+  const selection = optionalText(form.get('cover'), 50, 'Нүүр зураг');
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    let cover = uploads[0]?.id || null;
+    let selectedVideo = videoId ?? null;
+    if (existingId) {
+      const current = database.prepare('SELECT cover_id, youtube_id FROM products WHERE id = ?').get(id);
+      if (!current) fail(404, 'Дуран олдсонгүй.');
+      if (!legacyImage?.size) cover = current.cover_id || cover;
+      if (videoId === undefined) selectedVideo = current.youtube_id;
+    }
+    if (selection) {
+      const pending = /^new:(\d)$/.exec(selection);
+      cover = pending ? uploads[Number(pending[1])]?.id :
+        database.prepare('SELECT id FROM product_photos WHERE id = ? AND product_id = ?').get(selection, id)?.id;
+      if (!cover) fail(400, 'Энэ дурангийн зургуудаас нүүр зураг сонгоно уу.');
+    }
+
+    if (existingId) {
+      database.prepare('UPDATE products SET name = ?, description = ?, price = ?, cover_id = ?, youtube_id = ? WHERE id = ?')
+        .run(name, description, price, cover, selectedVideo, id);
+    } else {
+      database.prepare('INSERT INTO products (id,name,description,price,cover_id,youtube_id) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(id, name, description, price, cover, selectedVideo);
+    }
+    const insert = database.prepare('INSERT INTO product_photos VALUES (?, ?, ?, ?)');
+    for (const photo of uploads) insert.run(photo.id, id, photo.mime, photo.bytes);
+    database.exec('COMMIT');
+  } catch (error) {
+    database.exec('ROLLBACK');
+    throw error;
+  }
+  json(response, existingId ? 200 : 201, getProduct(id, true));
+}
+
+async function uploadMedia(request, response) {
+  const limit = maxMediaBytes;
+  const form = await readForm(request, galleryFormBytes);
+  const title = requireText(form.get('title'), 80, 'Бүтээлийн нэр');
+  const author = requireText(form.get('author'), 60, 'Зохиогчийн нэр');
+  const youtube = optionalLink(form.get('youtube'));
+  const youtube_id = youtubeId(youtube);
+  const file = form.get('file');
+  const hasFile = file instanceof File && file.size > 0;
+  let image = await readAttachment(form, 'image');
+  let video = await readAttachment(form, 'video');
+  if (hasFile) {
+    if (image || video) fail(400, 'Зураг, видеог тус тусын талбарт сонгоно уу.');
+    if (file.size > limit) fail(413, 'Файл 50 МБ-аас хэтэрсэн байна.');
+    const bytes = Buffer.from(await file.arrayBuffer());
+    const mime = detectMime(bytes);
+    if (!mime || (file.type && file.type !== mime && file.type !== 'application/octet-stream')) fail(415, 'Дэмжигдсэн зураг эсвэл видео сонгоно уу.');
+    if (mime.startsWith('image/')) image = {bytes,mime};
+    else video = {bytes,mime};
+  }
+  if (video && youtube_id) fail(400, 'Видео файл эсвэл YouTube холбоосын аль нэгийг оруулна уу.');
+  if (!image && !video && !youtube_id) fail(400, 'Зураг эсвэл видео оруулна уу.');
+  const audio = await readAudio(form);
+  const id = randomUUID();
+  const type = image ? 'image' : 'video';
+  const primary = image || video;
+  const primaryYoutube = image ? null : youtube_id;
+  const detail = mediaDetails(Object.fromEntries(form));
+  const preview = image ? await makeGalleryPreview(image.bytes) : null;
+  withTransaction(() => {
+    database.prepare(`
+    INSERT INTO media (id,title,author,type,mime,contents,youtube_id,description,donation_bank,donation_holder,donation_account,preview)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, title, author, type, primary?.mime || '', primary?.bytes || Buffer.alloc(0), primaryYoutube,
+      detail.description, detail.bank, detail.holder, detail.account, preview);
+    if (image) saveAttachment('gallery', id, 'video', video || (youtube ? {url:youtube} : null));
+    saveAttachment('gallery', id, 'audio', audio);
+  });
+  const entry = {...mediaEntry({id,title,author,type,youtube_id:primaryYoutube}), ...attachmentInfo('gallery', id)};
+  json(response, 201, {...entry,...detail});
+}
+
+async function placeOrder(request, response) {
+  const body = await readBody(request, 16384);
+  let order;
+  try { order = JSON.parse(body); }
+  catch { fail(400, 'Захиалгын мэдээллийг шалгана уу.'); }
+  const name = requireText(order?.name, 80, 'Нэр');
+  const phone = requireText(order?.phone, 24, 'Утас');
+  if (!/^\+?[\d ()-]+$/.test(phone) || phone.replace(/\D/g, '').length < 8) fail(400, 'Утасны дугаараа шалгана уу.');
+  if (!order.items || typeof order.items !== 'object' || Array.isArray(order.items)) fail(400, 'Захиалгын мэдээллийг шалгана уу.');
+  const lookupProduct = database.prepare('SELECT name, price FROM products WHERE id = ? AND hidden = 0');
+  const items = Object.entries(order.items).map(([id, qty]) => {
+    const item = lookupProduct.get(id);
+    if (!item || !Number.isInteger(qty) || qty < 1 || qty > 10) fail(400, 'Захиалах дуран эсвэл тоо ширхэгийг шалгана уу.');
+    return {id, qty, name:item.name, price:item.price};
+  });
+  if (!items.length) fail(400, 'Захиалах дурангаа сонгоно уу.');
+  const total = items.reduce((sum, item) => sum + item.qty * item.price, 0);
+  if (order.quotedTotal !== undefined && order.quotedTotal !== total) {
+    fail(409, 'Дурангийн үнэ өөрчлөгдсөн байна. Хуудсаа шинэчлээд захиалгын дүнг дахин шалгана уу.');
+  }
+  const id = randomUUID();
+  database.prepare('INSERT INTO orders (id,created,name,phone,items,total) VALUES (?, ?, ?, ?, ?, ?)').run(id, new Date().toISOString(), name, phone, JSON.stringify(items), total);
+  json(response, 201, {id,total});
+}
+

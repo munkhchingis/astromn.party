@@ -1,0 +1,90 @@
+﻿<!doctype html>
+<html lang="mn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Одон орон сонирхогчдын зураг, видео, ажиглалтын зөвлөгөө, дурангийн дэлгүүр.">
+<title>AstroMN — Одон орон сонирхогчдын сайт</title>
+<link rel="stylesheet" href="style.css?v=3">
+<script src="app.js?v=3" defer></script>
+</head>
+<body>
+<header class="top"><div class="wrap bar">
+<a class="logo" href="#"><span class="orbit">✦</span> Astro<span>MN</span></a>
+<nav aria-label="Үндсэн цэс"><a href="#photos">Зураг</a><a href="#videos">Видео</a><a href="#shop">Дурангийн дэлгүүр</a><a href="#learn">Мэдлэг</a><a href="#news">Мэдээ</a></nav>
+</div></header>
+<main>
+<section class="hero" aria-labelledby="hero-title">
+<video id="hero-video" src="/hero-video" autoplay muted loop playsinline aria-hidden="true"></video>
+<div class="shade"></div>
+<div class="wrap hero-content">
+<p class="hero-label">Одон орон сонирхогчдын сайт</p>
+<h1 id="hero-title">Шөнийн тэнгэр</h1>
+<p class="intro">Авсан зураг, бичлэгээ хуваалцаж, тэнгэр ажиглах зөвлөгөө уншаарай.</p>
+<div class="actions"><a class="button primary" href="#photos">Зураг үзэх</a><a class="button outline" href="#videos">Видео үзэх</a></div>
+</div>
+<div class="wrap hero-footer"><button id="play" class="outline" aria-label="Арын видеог тоглуулах">▶</button></div>
+</section>
+<div class="home-content">
+  <div class="home-primary">
+    <aside class="wrap ad-slot" aria-label="Реклам">
+      <small>Реклам</small>
+      <div class="ad-banner" id="ad-banner">
+        <a href="tel:+97691019601"><strong>Реклам байрлуулах · 91019601</strong><span>1200 × 300 px</span></a>
+      </div>
+    </aside>
+    <section class="wrap block media-gallery" id="photos" aria-labelledby="photos-title">
+      <span id="gallery" aria-hidden="true"></span>
+      <div class="section-head"><h2 id="photos-title">Зураг</h2></div>
+      <div class="grid"></div><p role="status"></p>
+      <div class="gallery-pages"></div>
+    </section>
+    <section class="wrap block media-gallery" id="videos" aria-labelledby="videos-title">
+      <div class="section-head"><h2 id="videos-title">Видео</h2>
+        <button class="outline" id="share-video" type="button">Видео илгээх</button>
+      </div>
+      <div class="grid"></div><p role="status"></p>
+      <div class="gallery-pages"></div>
+    </section>
+    <section class="wrap block" id="shop">
+      <div class="section-head">
+        <div>
+          <h2>Дурангийн дэлгүүр</h2>
+          <p class="muted">Дурангаа сонгоод захиалгын хүсэлт илгээнэ үү.</p>
+        </div>
+        <div class="shop-controls" id="shop-controls" role="group" aria-label="Дурангийн жагсаалт гүйлгэх" hidden>
+          <button class="outline" type="button" id="shop-previous" aria-controls="products">Өмнөх</button>
+          <button class="outline" type="button" id="shop-next" aria-controls="products">Дараах</button>
+        </div>
+      </div>
+      <div class="product-track" id="products" role="region" aria-label="Дурангийн жагсаалт"></div>
+      <p class="muted" id="shop-status" role="status"></p>
+    </section>
+    <section class="knowledge" id="learn">
+      <div class="wrap block">
+        <h2>Ажиглалтын зөвлөгөө</h2>
+        <div class="grid" id="articles"></div>
+      </div>
+    </section>
+  </div>
+  <aside class="wrap news-panel" id="news" aria-labelledby="news-title">
+    <h2 id="news-title">Шинэ мэдээ</h2>
+    <ul class="news-list" id="news-list"></ul>
+    <p id="news-status" class="muted" role="status"></p>
+    <div id="news-pages"></div>
+  </aside>
+</div>
+</main>
+<footer class="site-footer">
+  <div class="wrap footer-main">
+    <a class="logo" href="#">AstroMN-АСТРО-МАРТ</a>
+    <a class="footer-phone" href="tel:+97691019601">Холбоо барих <strong>91019601</strong></a>
+  </div>
+  <div class="wrap footer-bottom">
+    <small>© АСТРО-МАРТ. Зохиогчийн эрх хуулиар хамгаалагдсан.</small>
+  </div>
+</footer>
+<dialog id="modal"><button class="close outline" aria-label="Хаах">×</button><div id="modal-body"></div></dialog>
+</body>
+</html>
+

@@ -1,0 +1,198 @@
+﻿<!doctype html>
+<html lang="mn">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Админ хэсэг — AstroMN-АСТРО-МАРТ</title>
+  <link rel="stylesheet" href="/style.css?v=3">
+  <script src="/admin.js?v=3" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap bar">
+      <a class="logo" href="/">AstroMN-АСТРО-МАРТ</a>
+      <a href="/">Сайт руу буцах</a>
+    </div>
+  </header>
+  <main class="wrap block admin-page">
+    <div class="section-head">
+      <h1>Админ хэсэг</h1>
+      <button id="logout" class="outline" hidden>Гарах</button>
+    </div>
+    <form id="login" class="card admin-login">
+      <label for="account">Хэрэглэгч</label>
+      <select id="account" name="account">
+        <option value="admin">Үндсэн админ</option>
+        <option value="assistant1">Туслах админ 1</option>
+        <option value="assistant2">Туслах админ 2</option>
+      </select>
+      <label for="password">Админы нууц үг</label>
+      <input id="password" type="password" autocomplete="current-password" required maxlength="256">
+      <button class="button primary" type="submit">Нэвтрэх</button>
+    </form>
+    <p id="admin-status" role="status"></p>
+    <div id="daily-visitors" class="card daily-visitors" hidden>
+      <span>Өнөөдрийн зочин</span>
+      <strong id="visit-count">0</strong>
+    </div>
+    <div id="dashboard" hidden>
+      <nav class="admin-menu" aria-label="Админы цэс">
+        <button type="button" data-panel="media-panel" aria-controls="media-panel" aria-pressed="true">Зураг, видео</button>
+        <button type="button" data-panel="news-panel" aria-controls="news-panel" aria-pressed="false">Мэдээ</button>
+        <button type="button" data-panel="ad-panel" aria-controls="ad-panel" aria-pressed="false">Реклам</button>
+        <button type="button" data-panel="hero-panel" aria-controls="hero-panel" aria-pressed="false">Нүүр хуудасны видео</button>
+        <button type="button" data-panel="advice-panel" aria-controls="advice-panel" aria-pressed="false">Ажиглалтын зөвлөгөө</button>
+        <button type="button" data-panel="product-panel" aria-controls="product-panel" aria-pressed="false">Дуран</button>
+        <button type="button" data-panel="order-panel" aria-controls="order-panel" aria-pressed="false">Захиалга</button>
+      </nav>
+      <section id="hero-panel" aria-labelledby="hero-editor-title" hidden>
+        <h2 id="hero-editor-title">Нүүр видео</h2>
+        <form id="hero-editor" class="card admin-editor">
+          <label>Тоглуулах дараалал <select id="hero-clips"></select></label>
+          <video id="hero-preview" class="hero-preview" controls playsinline preload="metadata" aria-label="Одоогийн нүүр видео"></video>
+          <label>Видео нэмэх <input type="file" name="file" accept="video/mp4,video/webm,.mp4,.webm" multiple required></label>
+          <p class="muted">Олон MP4 эсвэл WebM файл сонгож болно. Файл тус бүр 50 МБ хүртэл.</p>
+          <button class="button primary" type="submit">Дараалалд нэмэх</button>
+          <p role="status"></p>
+        </form>
+      </section>
+      <section id="advice-panel" aria-labelledby="advice-editor-title" hidden>
+        <h2 id="advice-editor-title">Ажиглалтын зөвлөгөө</h2>
+        <form id="advice-editor" class="card admin-editor">
+          <label>Зөвлөгөө <select name="tip" required></select></label>
+          <img id="advice-preview" class="advice-preview" alt="Хадгалсан зураг" hidden>
+          <label>Зураг оруулах <input type="file" name="image" accept="image/jpeg,image/png,image/webp"></label>
+          <p class="muted">JPEG, PNG эсвэл WebP · 50 МБ хүртэл</p>
+          <label>Эсвэл зургийн холбоос <input type="url" name="imageUrl" maxlength="500" placeholder="https://"></label>
+          <label class="advice-clear" id="advice-remove" hidden><input type="checkbox" name="removeImage"> Зургийг хасах</label>
+          <label>Видео файл <input type="file" name="video" accept="video/mp4,video/webm"></label>
+          <label>Эсвэл видеоны холбоос <input type="url" name="videoUrl" maxlength="500" placeholder="https://"></label>
+          <label class="advice-clear" id="advice-video-remove" hidden><input type="checkbox" name="removeVideo"> Хадгалсан видеог хасах</label>
+          <p class="muted">Видео файл 50 МБ хүртэл.</p>
+          <p class="muted">YouTube, MP4, WebM холбоосоор видео тоглоно. Бусад холбоос тусдаа нээгдэнэ.</p>
+          <button class="button primary" type="submit">Хадгалах</button>
+          <p role="status"></p>
+        </form>
+      </section>
+      <section id="order-panel" aria-labelledby="order-title" hidden>
+        <h2 id="order-title">Захиалга</h2>
+        <div id="orders" class="admin-list"></div>
+      </section>
+      <section id="media-panel" aria-labelledby="media-title">
+        <h2 id="media-title">Зураг, видео</h2>
+        <form id="publish-media" class="card admin-editor">
+          <h3>Шинэ нийтлэл</h3>
+          <label>Бүтээлийн нэр <input name="title" required maxlength="80"></label>
+          <label>Зохиогчийн нэр <input name="author" required maxlength="60"></label>
+          <fieldset class="gallery-files">
+            <legend>Зураг эсвэл видео оруулна уу</legend>
+            <label>Зураг (50 МБ хүртэл) <input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label>
+            <label>Видео файл (50 МБ хүртэл) <input name="video" type="file" accept="video/mp4,video/webm"></label>
+            <label>Эсвэл YouTube холбоос <input name="youtube" type="url" maxlength="500"></label>
+          </fieldset>
+          <label>Бичгэн тайлбар (заавал биш) <textarea name="description" rows="3"></textarea></label>
+          <div id="publish-audio"></div>
+          <div id="publish-donation"></div>
+          <button class="button primary" type="submit">Галерейд нийтлэх</button>
+          <p role="status"></p>
+        </form>
+        <div id="post-management">
+          <h3 class="admin-list-title">Оруулсан нийтлэлүүд</h3>
+          <div id="posts" class="admin-list"></div>
+        </div>
+      </section>
+      <section id="news-panel" aria-labelledby="news-title" hidden>
+        <h2 id="news-title">Одон орны мэдээ</h2>
+        <form id="news-editor" class="card admin-editor">
+          <h3 id="news-editor-title">Мэдээ нэмэх</h3>
+          <label>Гарчиг <input name="title" required maxlength="120"></label>
+          <label>Товч мэдээ <textarea name="summary" rows="2"></textarea></label>
+          <label>Мэдээний текст <textarea name="body" rows="7"></textarea></label>
+          <label>Эх сурвалжийн холбоос <input name="source" type="url" maxlength="500"></label>
+          <label>Зураг <input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label>
+          <label class="advice-clear" hidden><input name="removeImage" type="checkbox"> Хадгалсан зургийг хасах</label>
+          <label>Видео <input name="video" type="file" accept="video/mp4,video/webm"></label>
+          <label>Эсвэл видеоны холбоос <input name="videoUrl" type="url" maxlength="500"></label>
+          <label class="advice-clear" hidden><input name="removeVideo" type="checkbox"> Хадгалсан видеог хасах</label>
+          <p class="muted">Зураг болон видео тус бүр 50 МБ хүртэл.</p>
+          <div id="news-audio"></div>
+          <label class="advice-clear" hidden><input name="removeAudio" type="checkbox"> Хадгалсан аудио тайлбарыг хасах</label>
+          <div class="admin-actions">
+            <button class="button primary" type="submit">Мэдээ нийтлэх</button>
+            <button class="outline" id="cancel-news-edit" type="button" hidden>Цуцлах</button>
+          </div>
+          <p role="status"></p>
+        </form>
+        <div id="admin-news" class="admin-list"></div>
+      </section>
+      <section id="ad-panel" aria-labelledby="ad-title" hidden>
+        <h2 id="ad-title">Рекламны зай</h2>
+        <form id="ad-editor" class="card admin-editor">
+          <label>Гарчиг <input name="title" required maxlength="100"></label>
+          <label>Рекламны текст <textarea name="body" rows="3"></textarea></label>
+          <label>Холбоос <input name="link" type="url" maxlength="500"></label>
+          <label>Видеоны холбоос (YouTube, MP4, WebM) <input name="videoUrl" type="url" maxlength="500" placeholder="https://"></label>
+          <label>Видео файл (50 МБ хүртэл) <input name="video" type="file" accept="video/mp4,video/webm,.mp4,.webm"></label>
+          <label class="advice-clear" hidden><input name="removeVideo" type="checkbox"> Хадгалсан видеог хасах</label>
+          <label>Рекламны зураг <input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label>
+          <label class="advice-clear" hidden><input name="removeImage" type="checkbox"> Хадгалсан зургийг хасах</label>
+          <p class="muted">1200 × 300 пиксел · 4:1 харьцаа · JPEG, PNG эсвэл WebP · 2 МБ хүртэл.</p>
+          <p id="ad-state" class="muted"></p>
+          <div class="admin-actions">
+            <button class="button primary" type="submit">Реклам хадгалах</button>
+            <button class="outline" id="ad-toggle" type="button" hidden>Буулгах</button>
+            <button class="outline delete-button" id="ad-delete" type="button" hidden>Устгах</button>
+          </div>
+          <p role="status"></p>
+        </form>
+      </section>
+      <section id="product-panel" aria-labelledby="product-title" hidden>
+        <h2 id="product-title">Дурангийн каталог</h2>
+        <form id="product-editor" class="card admin-editor" aria-labelledby="product-editor-title">
+          <h3 id="product-editor-title">Дуран нэмэх</h3>
+          <label>Дурангийн нэр <input name="name" required maxlength="100"></label>
+          <label>Тайлбар <textarea name="description" required rows="3"></textarea></label>
+          <label>Үнэ (₮) <input name="price" type="number" required min="1" max="999999999" step="1"></label>
+          <label>Дурангийн YouTube холбоос <input name="youtube" type="url" inputmode="url" maxlength="500"></label>
+          <label>Дурангийн зургууд <input name="images" type="file" accept="image/jpeg,image/png,image/webp" multiple required></label>
+          <p id="product-image-help" class="muted">Нэг удаад 8 хүртэл зураг · зураг тус бүр 50 МБ хүртэл.</p>
+          <fieldset class="admin-donation" id="product-cover" hidden>
+            <legend>Дэлгүүрт харагдах нүүр зураг</legend>
+            <div id="cover-options"></div>
+          </fieldset>
+          <div class="admin-actions">
+            <button class="button primary" type="submit">Каталогт нэмэх</button>
+            <button class="outline" id="cancel-product-edit" type="button" hidden>Цуцлах</button>
+          </div>
+          <p role="status"></p>
+        </form>
+        <div id="admin-products" class="admin-list"></div>
+      </section>
+    </div>
+  </main>
+  <template id="gallery-audio-field">
+    <div class="audio-recorder">
+      <label>Аудио тайлбар (заавал биш)
+        <input name="audio" type="file" accept="audio/mpeg,audio/wav,.mp3,.wav">
+        <small class="muted">MP3 эсвэл WAV · 20 МБ хүртэл</small>
+      </label>
+      <div class="admin-actions">
+        <button type="button" class="outline" data-record>Микрофоноор бичих</button>
+        <button type="button" class="outline" data-clear-audio hidden>Бичлэгийг хасах</button>
+      </div>
+      <audio controls hidden aria-label="Дууны бичлэгээ сонсох"></audio>
+      <p class="muted" aria-live="polite"></p>
+    </div>
+  </template>
+  <template id="donation-fields">
+    <details class="admin-post-details">
+      <summary>Хандивын данс (заавал биш)</summary>
+      <div class="admin-post-form">
+        <label>Банк <input name="bank" maxlength="60"></label>
+        <label>Данс эзэмшигч <input name="holder" maxlength="80"></label>
+        <label>Дансны дугаар <input name="account" maxlength="40"></label>
+      </div>
+    </details>
+  </template>
+</body>
+</html>

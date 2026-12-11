@@ -1,0 +1,12 @@
+/.data/
+node_modules/
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+/admin-key.txt
+/admin-password.json
+/assistant1-password.json
+/assistant2-password.json
