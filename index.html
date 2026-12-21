@@ -3,14 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#060a17">
 <meta name="description" content="Одон орон сонирхогчдын зураг, видео, ажиглалтын зөвлөгөө, дурангийн дэлгүүр.">
 <title>AstroMN — Одон орон сонирхогчдын сайт</title>
-<link rel="stylesheet" href="style.css?v=13">
+<link rel="stylesheet" href="style.css?v=17">
 <script src="app.js?v=12" defer></script>
 </head>
 <body>
 <header class="top"><div class="wrap bar">
-<a class="logo" href="/">Astro<span>MN</span></a>
+<a class="logo" href="/" aria-label="AstroMN — нүүр хуудас"><span class="logo-word">Astro<span>MN</span></span><span class="logo-tagline">Ододтой ойрхон</span></a>
 <nav aria-label="Үндсэн цэс"><a href="#photos">Зураг</a><a href="#videos">Видео</a><a href="#shop">Дурангийн дэлгүүр</a><a href="#learn">Мэдлэг</a><a href="#problems">Одон орны бодлого</a><a href="#news">Мэдээ</a></nav>
 </div></header>
 <main>
@@ -18,10 +19,9 @@
 <video id="hero-video" src="/hero-video" autoplay muted loop playsinline aria-hidden="true"></video>
 <div class="shade"></div>
 <div class="wrap hero-content">
-<p class="hero-label">Одон орон сонирхогчдын сайт</p>
-<h1 id="hero-title">Шөнийн тэнгэр</h1>
+<h1 id="hero-title">Одоор <em>хоббигоо</em> эхэл, орчлонг тань!</h1>
 <p class="intro">Авсан зураг, бичлэгээ хуваалцаж, тэнгэр ажиглах зөвлөгөө уншаарай.</p>
-<div class="actions"><a class="button primary" href="#photos">Зураг үзэх</a><a class="button outline" href="#videos">Видео үзэх</a></div>
+<div class="actions"><a class="button primary" href="#photos">Галерей үзэх</a></div>
 </div>
 <div class="wrap hero-footer"><button id="play" class="outline" aria-label="Арын видеог тоглуулах">▶</button></div>
 </section>
@@ -135,9 +135,20 @@
 </main>
 <footer class="site-footer">
   <div class="wrap footer-main">
-    <a class="logo" href="/">Astro<span>MN</span></a>
-    <a class="footer-phone" href="tel:+97691019601">Холбоо барих, реклам байрлуулах <strong>91019601</strong></a>
+    <a class="logo" href="/"><span class="logo-word">Astro<span>MN</span></span><span class="logo-tagline">Ододтой ойрхон</span></a>
+    <ul class="footer-contacts">
+      <li>
+        <div><strong>Хаяг</strong><span>Улаанбаатар хот, Монгол улс</span></div>
+      </li>
+      <li>
+        <div><strong>Холбоо барих, реклам</strong><a href="tel:+97691019601">9101-9601</a></div>
+      </li>
+      <li>
+        <div><strong>Биднийг дагаарай</strong><span>Facebook: Астро-Март</span><a href="https://www.instagram.com/astromart_mn/" target="_blank" rel="noopener noreferrer">Instagram: @astromart_mn</a></div>
+      </li>
+    </ul>
   </div>
+  <p class="wrap footer-slogan">Оддыг ажиглая, мэдлэгээ хуваалцъя!</p>
   <div class="wrap footer-bottom">
     <small>© АСТРО-МАРТ. Зохиогчийн эрх хуулиар хамгаалагдсан.</small>
   </div>

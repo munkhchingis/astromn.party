@@ -473,8 +473,15 @@ const publicFiles = {
   '/video.mp4':['video.mp4','video/mp4'],
   '/hero-video':['video.mp4','video/mp4'],
   '/hero-video/bundled':['video.mp4','video/mp4'],
-  '/assets/Roboto.ttf':['assets/Roboto.ttf','font/ttf'],
 };
+// Self-hosted brand fonts (OFL): Montserrat (display) and Golos Text (body), Latin + Cyrillic subsets.
+for (const family of ['montserrat', 'golostext']) {
+  for (const subset of ['latin', 'latin-ext', 'cyrillic', 'cyrillic-ext']) {
+    const name = 'assets/fonts/' + family + '-' + subset + '.woff2';
+    if (family === 'golostext' && subset === 'latin-ext') continue; // Golos Text: no ₮, latin-ext not needed
+    publicFiles['/' + name] = [name, 'font/woff2'];
+  }
+}
 
 function heroClips() {
   const clips = database.prepare('SELECT id,name FROM hero_videos ORDER BY id').all()
