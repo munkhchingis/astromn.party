@@ -10,12 +10,8 @@ const play = byId('play');
 const galleries = {image:byId('photos'), video:byId('videos')};
 const currency = new Intl.NumberFormat('mn-MN');
 const money = (price) => currency.format(price) + ' ₮';
-const samples = [
-  {id:'sample-moon', title:'Сарны гадарга', author:'AstroMN · Дүрслэл', type:'image', src:'/media/sample-moon'},
-  {title:'Шөнийн тэнгэр', author:'AstroMN · Видео', type:'video', src:'video.mp4'},
-  {id:'sample-nebula', title:'Мананцар', author:'AstroMN · Дүрслэл', type:'image', src:'/media/sample-nebula'},
-];
-let media = samples;
+let media = [];
+let galleryLoaded = false;
 try { localStorage.removeItem('astromn-cart'); } catch {}
 
 function element(tag, className, content) {
@@ -198,7 +194,7 @@ function mediaSlide(item) {
   if (item.youtubeId) {
     content.push(externalLink('https://www.youtube.com/watch?v=' + item.youtubeId, 'YouTube дээр үзэх'));
   }
-  if (item.type === 'video') content.push(videoShareControls(item.id || 'sample', 'gallery-video', item.title));
+  if (item.type === 'video' && item.id) content.push(videoShareControls(item.id, 'gallery-video', item.title));
   if (item.id) loadMediaDetails(item, details);
   return [...content, details];
 }
@@ -383,9 +379,7 @@ async function openVideoLink() {
       if (location.hash === hash) showSharedVideo(item);
       return;
     }
-    const item = gallery === 'sample'
-      ? samples.find((sample) => sample.type === 'video')
-      : await api('/api/media/' + encodeURIComponent(gallery)).then(({primary,video}) => {
+    const item = await api('/api/media/' + encodeURIComponent(gallery)).then(({primary,video}) => {
         if (primary?.type === 'video') return primary;
         if (primary && video) return {...primary,type:'video',src:video.url,youtubeId:video.id};
       });
@@ -430,6 +424,11 @@ function renderGallery(type) {
   const section = galleries[type];
   const gallery = section.querySelector('.grid');
   const visible = media.filter((item) => item.type === type);
+  const status = section.querySelector('[role=status]');
+  if (!visible.length) {
+    status.textContent = !galleryLoaded ? 'Уншиж байна…' : status.dataset.error ||
+      (type === 'image' ? 'Одоогоор зураг нийтлээгүй байна.' : 'Одоогоор видео нийтлээгүй байна.');
+  } else if (!status.dataset.error) status.textContent = '';
   const pageSize = 6;
   const pages = pager(Math.ceil(visible.length / pageSize), (page) => {
     const start = page * pageSize;
@@ -437,8 +436,8 @@ function renderGallery(type) {
       const card = element('article', 'card');
       const thumbnail = element('button', 'media');
       thumbnail.setAttribute('aria-label', item.title + ' үзэх');
-      const label = item.youtubeId ? '▶ YouTube' : item.type === 'video' ? '▶ Видео' : 'Зураг';
-      thumbnail.append(mediaNode(item, true), element('span', '', label));
+      thumbnail.append(mediaNode(item, true));
+      if (item.youtubeId) thumbnail.append(element('span', '', 'YouTube'));
       if (item.type === 'image') {
         thumbnail.classList.add('gallery-photo');
         thumbnail.addEventListener('pointerenter', (event) => {
@@ -476,6 +475,7 @@ function renderFreePhotos() {
   let current = 0;
 
   clearInterval(freePhotoTimer);
+  byId('free-photos-panel').hidden = !photos.length;
   slideshow.hidden = !photos.length;
   controls.hidden = photos.length < 2;
   if (!photos.length) return;
@@ -512,12 +512,15 @@ function renderFreePhotos() {
 async function refreshGallery() {
   let message = '';
   try {
-    media = [...await api('/api/media'), ...samples];
+    media = await api('/api/media');
   } catch {
-    message = 'Нийтлэлүүдийг ачаалж чадсангүй. Жишээ бүтээлүүдийг үзүүлж байна.';
+    message = 'Галерейг ачаалж чадсангүй. Хуудсаа дахин ачаалж үзнэ үү.';
   }
+  galleryLoaded = true;
   for (const [type, section] of Object.entries(galleries)) {
-    section.querySelector('[role=status]').textContent = message;
+    const status = section.querySelector('[role=status]');
+    status.dataset.error = message;
+    status.textContent = message;
     renderGallery(type);
   }
   if (!publishedFreePhotos.length) renderFreePhotos();
@@ -784,6 +787,8 @@ async function loadAd(path, banner) {
   try {
     const ad = await api(path);
     if (!ad) return;
+    banner.hidden = false;
+    byId('ad-slot').hidden = false;
     if (ad.video) {
       const player = mediaNode({
         type:'video', src:ad.video.url, youtubeId:ad.video.id, title:ad.title
@@ -985,6 +990,9 @@ function setupShopTrack(track) {
   updateControls();
 }
 
+const telescopeMark = '<svg class="product-placeholder" viewBox="0 0 64 64" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">' +
+  '<path d="M10 30 44 16l4 10-34 14z"/><path d="M48 26l6-2-4-10-6 2"/><path d="M30 34l-8 20M30 34l8 20M30 34v20"/></svg>';
+
 async function loadShop() {
   const track = byId('products');
   const status = byId('shop-status');
@@ -1003,10 +1011,10 @@ async function loadShop() {
         image.loading = 'lazy';
         cover.append(image);
       } else {
-        cover.append(element('span', 'muted', 'Зураг оруулаагүй'));
+        cover.insertAdjacentHTML('beforeend', telescopeMark);
       }
       const label = element('div', 'product-label');
-      label.append(element('strong', '', item.name), element('span', 'muted', 'Дэлгэрэнгүй үзэх'));
+      label.append(element('strong', '', item.name), element('span', 'product-card-price', money(item.price)));
       heading.append(cover, label);
       card.append(heading);
       track.append(card);
@@ -1019,7 +1027,6 @@ async function loadShop() {
 }
 
 for (const type of Object.keys(galleries)) renderGallery(type);
-renderFreePhotos();
 refreshGallery();
 loadFreePhotos();
 openVideoLink();

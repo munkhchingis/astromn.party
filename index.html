@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="Одон орон сонирхогчдын зураг, видео, ажиглалтын зөвлөгөө, дурангийн дэлгүүр.">
 <title>AstroMN — Одон орон сонирхогчдын сайт</title>
-<link rel="stylesheet" href="style.css?v=10">
-<script src="app.js?v=11" defer></script>
+<link rel="stylesheet" href="style.css?v=13">
+<script src="app.js?v=12" defer></script>
 </head>
 <body>
 <header class="top"><div class="wrap bar">
-<a class="logo" href="#"><span class="orbit">✦</span> Astro<span>MN</span></a>
+<a class="logo" href="/">Astro<span>MN</span></a>
 <nav aria-label="Үндсэн цэс"><a href="#photos">Зураг</a><a href="#videos">Видео</a><a href="#shop">Дурангийн дэлгүүр</a><a href="#learn">Мэдлэг</a><a href="#problems">Одон орны бодлого</a><a href="#news">Мэдээ</a></nav>
 </div></header>
 <main>
@@ -26,54 +26,12 @@
 <div class="wrap hero-footer"><button id="play" class="outline" aria-label="Арын видеог тоглуулах">▶</button></div>
 </section>
 <div class="home-content">
-  <div class="side-rail">
-    <aside class="wrap side-panel free-photos" aria-labelledby="free-photos-title">
-      <h2 id="free-photos-title">Чөлөөт зураг</h2>
-      <div class="free-photo-slideshow" id="free-photo-slideshow">
-        <button class="free-photo" id="free-photo" type="button"></button>
-        <div class="free-photo-controls" id="free-photo-controls" role="group" aria-label="Зураг солих" hidden>
-          <button class="outline" id="free-photo-previous" type="button" aria-label="Өмнөх зураг">‹</button>
-          <button class="outline" id="free-photo-play" type="button"></button>
-          <button class="outline" id="free-photo-next" type="button" aria-label="Дараах зураг">›</button>
-        </div>
-      </div>
-      <a href="#photos">Бүх зураг үзэх</a>
-    </aside>
-    <aside class="wrap side-panel iss-live" id="live-stream-panel" aria-labelledby="iss-live-title">
-      <h2 id="iss-live-title">Сансрын шууд дамжуулалт</h2>
-      <div class="live-stream-tabs" role="group" aria-label="Дамжуулалт сонгох">
-        <button class="outline" type="button" data-live-channel="iss" aria-pressed="true">ОУСС</button>
-        <button class="outline" type="button" data-live-channel="nasa" aria-pressed="false">NASA</button>
-        <button class="outline" type="button" data-live-channel="spacex" aria-pressed="false">SpaceX</button>
-      </div>
-      <p class="live-stream-status muted" id="live-stream-status" role="status">Шууд төлөв шалгаж байна…</p>
-      <iframe
-        id="iss-live-frame"
-        class="youtube-player iss-live-frame"
-        title="ОУСС шууд дамжуулалт"
-        loading="lazy"
-        allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture"
-        referrerpolicy="strict-origin-when-cross-origin"
-        allowfullscreen hidden></iframe>
-      <p class="muted iss-live-subtitle" id="live-stream-description"></p>
-      <div class="iss-live-actions">
-        <button class="outline" id="iss-live-expand" type="button" hidden>Томоор үзэх</button>
-        <button class="outline" id="iss-live-alternate" type="button" hidden>Өөр камераар үзэх</button>
-        <a id="live-stream-link" href="https://www.youtube.com/watch?v=zY-ep8L9KGQ" target="_blank" rel="noopener noreferrer">YouTube дээр үзэх</a>
-        <a id="live-stream-schedule" href="https://www.nasa.gov/live/" target="_blank" rel="noopener noreferrer">NASA-ийн албан ёсны хуудас</a>
-      </div>
-    </aside>
-  </div>
   <div class="home-primary">
-    <aside class="wrap ad-slot" aria-label="Реклам">
+    <aside class="wrap ad-slot" id="ad-slot" aria-label="Реклам" hidden>
       <small>Реклам</small>
       <div class="ad-grid">
-        <div class="ad-banner" id="ad-banner">
-          <a href="tel:+97691019601"><strong>Реклам байрлуулах</strong><span>91019601</span></a>
-        </div>
-        <div class="ad-banner" id="ad-banner-2">
-          <a href="tel:+97691019601"><strong>Реклам байрлуулах</strong><span>91019601</span></a>
-        </div>
+        <div class="ad-banner" id="ad-banner" hidden></div>
+        <div class="ad-banner" id="ad-banner-2" hidden></div>
       </div>
     </aside>
     <section class="wrap block media-gallery" id="photos" aria-labelledby="photos-title">
@@ -135,12 +93,50 @@
     <p id="news-status" class="muted" role="status"></p>
     <div id="news-pages"></div>
   </aside>
+  <div class="side-rail">
+    <aside class="wrap side-panel free-photos" id="free-photos-panel" aria-labelledby="free-photos-title" hidden>
+      <h2 id="free-photos-title">Чөлөөт зураг</h2>
+      <div class="free-photo-slideshow" id="free-photo-slideshow">
+        <button class="free-photo" id="free-photo" type="button"></button>
+        <div class="free-photo-controls" id="free-photo-controls" role="group" aria-label="Зураг солих" hidden>
+          <button class="outline" id="free-photo-previous" type="button" aria-label="Өмнөх зураг">‹</button>
+          <button class="outline" id="free-photo-play" type="button"></button>
+          <button class="outline" id="free-photo-next" type="button" aria-label="Дараах зураг">›</button>
+        </div>
+      </div>
+      <a href="#photos">Бүх зураг үзэх</a>
+    </aside>
+    <aside class="wrap side-panel iss-live" id="live-stream-panel" aria-labelledby="iss-live-title">
+      <h2 id="iss-live-title">Сансрын шууд дамжуулалт</h2>
+      <div class="live-stream-tabs" role="group" aria-label="Дамжуулалт сонгох">
+        <button class="outline" type="button" data-live-channel="iss" aria-pressed="true">ОУСС</button>
+        <button class="outline" type="button" data-live-channel="nasa" aria-pressed="false">NASA</button>
+        <button class="outline" type="button" data-live-channel="spacex" aria-pressed="false">SpaceX</button>
+      </div>
+      <p class="live-stream-status muted" id="live-stream-status" role="status">Шууд төлөв шалгаж байна…</p>
+      <iframe
+        id="iss-live-frame"
+        class="youtube-player iss-live-frame"
+        title="ОУСС шууд дамжуулалт"
+        loading="lazy"
+        allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture"
+        referrerpolicy="strict-origin-when-cross-origin"
+        allowfullscreen hidden></iframe>
+      <p class="muted iss-live-subtitle" id="live-stream-description"></p>
+      <div class="iss-live-actions">
+        <button class="outline" id="iss-live-expand" type="button" hidden>Томоор үзэх</button>
+        <button class="outline" id="iss-live-alternate" type="button" hidden>Өөр камераар үзэх</button>
+        <a id="live-stream-link" href="https://www.youtube.com/watch?v=zY-ep8L9KGQ" target="_blank" rel="noopener noreferrer">YouTube дээр үзэх</a>
+        <a id="live-stream-schedule" href="https://www.nasa.gov/live/" target="_blank" rel="noopener noreferrer">NASA-ийн албан ёсны хуудас</a>
+      </div>
+    </aside>
+  </div>
 </div>
 </main>
 <footer class="site-footer">
   <div class="wrap footer-main">
-    <a class="logo" href="#">AstroMN-АСТРО-МАРТ</a>
-    <a class="footer-phone" href="tel:+97691019601">Холбоо барих <strong>91019601</strong></a>
+    <a class="logo" href="/">Astro<span>MN</span></a>
+    <a class="footer-phone" href="tel:+97691019601">Холбоо барих, реклам байрлуулах <strong>91019601</strong></a>
   </div>
   <div class="wrap footer-bottom">
     <small>© АСТРО-МАРТ. Зохиогчийн эрх хуулиар хамгаалагдсан.</small>
