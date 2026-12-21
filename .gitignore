@@ -10,3 +10,5 @@ node_modules/
 /admin-password.json
 /assistant1-password.json
 /assistant2-password.json
+
+/n8n/n8n/data/

@@ -1,4 +1,4 @@
-﻿const login = document.querySelector('#login');
+const login = document.querySelector('#login');
 const dashboard = document.querySelector('#dashboard');
 const logout = document.querySelector('#logout');
 const passwordField = document.querySelector('#password');
@@ -9,14 +9,22 @@ const ordersList = document.querySelector('#orders');
 const postsList = document.querySelector('#posts');
 const productsList = document.querySelector('#admin-products');
 const publishForm = document.querySelector('#publish-media');
+const freePhotoForm = document.querySelector('#publish-free-photo');
+const freePhotoList = document.querySelector('#admin-free-photos');
+let freePhotoItems = [];
 const newsForm = document.querySelector('#news-editor');
 const newsList = document.querySelector('#admin-news');
 const newsEditorTitle = document.querySelector('#news-editor-title');
 const cancelNewsEdit = document.querySelector('#cancel-news-edit');
+const problemForm = document.querySelector('#problem-editor');
+const problemList = document.querySelector('#admin-problems');
+const problemEditorTitle = document.querySelector('#problem-editor-title');
+const cancelProblemEdit = document.querySelector('#cancel-problem-edit');
 const adForm = document.querySelector('#ad-editor');
 const heroForm = document.querySelector('#hero-editor');
 const heroPreview = document.querySelector('#hero-preview');
 const heroClips = document.querySelector('#hero-clips');
+const heroSetActive = document.querySelector('#hero-set-active');
 const adviceForm = document.querySelector('#advice-editor');
 const advicePreview = document.querySelector('#advice-preview');
 const adviceRemove = document.querySelector('#advice-remove');
@@ -25,6 +33,7 @@ const adToggle = document.querySelector('#ad-toggle');
 const adDelete = document.querySelector('#ad-delete');
 const adState = document.querySelector('#ad-state');
 const menu = [...document.querySelectorAll('[data-panel]')];
+const astroMetaFields = document.querySelector('#astro-meta-fields');
 const donationFields = document.querySelector('#donation-fields');
 const galleryAudioField = document.querySelector('#gallery-audio-field');
 const audioRecorders = new WeakMap();
@@ -37,22 +46,29 @@ const cancelEdit = document.querySelector('#cancel-product-edit');
 const dateFormat = new Intl.DateTimeFormat('mn-MN', {dateStyle:'medium', timeStyle:'short', timeZone:'Asia/Ulaanbaatar'});
 const currency = new Intl.NumberFormat('mn-MN');
 const labels = {new:'Шинэ', confirmed:'Баталгаажсан', completed:'Дууссан', cancelled:'Цуцалсан'};
+const assistantPanels = new Set(['media-panel', 'free-photo-panel', 'news-panel', 'advice-panel', 'problem-panel']);
 let sessionToken = '';
+let canManageAll = false;
 let visitTimer;
 let editingProduct = null;
 let productItems = [];
 let newsItems = [];
 let editingNews = null;
+let problemItems = [];
+let editingProblem = null;
 let currentAd = null;
+let ads = {};
 let adviceItems = [];
 let editingProductHidden = false;
 let storedPhotos = [];
 let photoPreviews = [];
 let editRequest = 0;
 
+document.querySelector('#publish-astro-meta').append(astroMetaFields.content.cloneNode(true));
 document.querySelector('#publish-donation').append(donationFields.content.cloneNode(true));
 mountAudioRecorder(publishForm, document.querySelector('#publish-audio'));
 mountAudioRecorder(newsForm, document.querySelector('#news-audio'));
+mountAudioRecorder(problemForm, document.querySelector('#problem-audio'));
 publishForm.elements.video.onchange = () => {
   if (publishForm.elements.video.files.length) publishForm.elements.youtube.value = '';
 };
@@ -60,19 +76,38 @@ publishForm.elements.youtube.oninput = () => {
   if (publishForm.elements.youtube.value) publishForm.elements.video.value = '';
 };
 
-async function loadHeroClips(preferred = heroClips.value) {
+async function loadHeroClips(preferred) {
   const response = await fetch('/api/hero-videos');
-  if (!response.ok) throw new Error('Нүүр видеоны дарааллыг ачаалж чадсангүй.');
-  const clips = await response.json();
+  if (!response.ok) throw new Error('Нүүр видеоны жагсаалтыг ачаалж чадсангүй.');
+  renderHeroClips(await response.json(), preferred);
+}
+
+function renderHeroClips(clips, preferred) {
   heroClips.replaceChildren(...clips.map(({src, name}, index) => {
-    const option = element('option', (index + 1) + '. ' + name);
+    const option = element('option', index === 0 ? name + ' (нүүрэнд эхэлнэ)' : name);
     option.value = src;
     return option;
   }));
   if (clips.some(({src}) => src === preferred)) heroClips.value = preferred;
-  heroPreview.src = heroClips.value;
+  heroClips.onchange();
 }
-heroClips.onchange = () => { heroPreview.src = heroClips.value; };
+
+heroClips.onchange = () => {
+  heroPreview.src = heroClips.value;
+  heroSetActive.disabled = !heroClips.value || heroClips.selectedIndex === 0;
+};
+heroSetActive.onclick = async () => {
+  heroSetActive.disabled = heroClips.disabled = true;
+  try {
+    renderHeroClips(await request('hero-video', {src:heroClips.value}, 'PATCH'));
+    notice.textContent = 'Сонгосон видео нүүр хуудсанд эхэлж тоглоно.';
+  } catch (error) {
+    notice.textContent = error.message;
+  } finally {
+    heroClips.disabled = false;
+    heroSetActive.disabled = !heroClips.value || heroClips.selectedIndex === 0;
+  }
+};
 
 function showPanel(panel) {
   for (const button of menu) {
@@ -96,11 +131,13 @@ function element(tag, text, className) {
 }
 
 function setSignedIn(signedIn, canManage = false) {
+  canManageAll = signedIn && canManage;
   login.hidden = signedIn;
   dashboard.hidden = !signedIn;
   logout.hidden = !signedIn;
   visitCounter.hidden = !canManage;
-  menu[0].closest('nav').hidden = !canManage;
+  for (const button of menu) button.hidden = signedIn && !canManage && !assistantPanels.has(button.dataset.panel);
+  menu[0].closest('nav').hidden = false;
   document.querySelector('#post-management').hidden = !canManage;
   clearInterval(visitTimer);
   if (canManage) visitTimer = setInterval(refreshVisits, 30000);
@@ -113,11 +150,20 @@ function setSignedIn(signedIn, canManage = false) {
     postsList.replaceChildren();
     productsList.replaceChildren();
     newsList.replaceChildren();
+    problemList.replaceChildren();
+    freePhotoItems = [];
+    freePhotoList.replaceChildren();
+    freePhotoForm.reset();
+    freePhotoForm.querySelector('[role=status]').textContent = '';
     productItems = [];
     newsItems = [];
+    problemItems = [];
     publishForm.reset();
     publishForm.querySelector('[role=status]').textContent = '';
     resetNewsEditor();
+    resetProblemEditor();
+    ads = {};
+    adForm.reset();
     fillAd(null);
     adForm.querySelector('[role=status]').textContent = '';
     heroForm.reset();
@@ -208,6 +254,7 @@ function renderPost(post) {
   const type = post.type === 'video' ? 'Видео' : 'Зураг';
   const title = element('h3', post.title);
   const byline = element('p', type + ' · ' + post.author);
+  const astroSummary = element('p', '', 'muted');
   const status = element('p');
   const audioStatus = element('p', 'Аудио тайлбартай');
   const button = element('button', undefined, 'outline');
@@ -220,6 +267,9 @@ function renderPost(post) {
   }
   function refresh() {
     status.textContent = post.hidden ? 'Буулгасан' : 'Нийтлэгдсэн';
+    const astroBits = [post.telescope, post.camera, post.location, post.bortle ? 'Bortle ' + post.bortle : ''].filter(Boolean);
+    astroSummary.textContent = astroBits.join(' · ');
+    astroSummary.hidden = !astroBits.length;
     audioStatus.hidden = !post.audioSrc;
     button.textContent = post.hidden ? 'Дахин нийтлэх' : 'Буулгах';
     if (preview) {
@@ -277,9 +327,12 @@ function renderPost(post) {
     audioRecorders.get(form).clear();
   }
   fillAttachment();
+  form.append(astroMetaFields.content.cloneNode(true));
   form.append(donationFields.content.cloneNode(true));
   form.elements.description.value = post.description || '';
-  for (const key of ['bank','holder','account']) form.elements[key].value = post[key] || '';
+  for (const key of ['telescope','camera','mount','filters','exposure','location','capturedDate','bortle','bank','holder','account']) {
+    form.elements[key].value = post[key] || '';
+  }
   const save = element('button', 'Хадгалах', 'outline');
   save.type = 'submit';
   const feedback = element('p');
@@ -289,7 +342,7 @@ function renderPost(post) {
     if (data.get('video')?.size || data.has('removeAttachment')) data.delete('youtube');
     Object.assign(post, await request('media/' + post.id, data));
     fillAttachment();
-    audioStatus.hidden = !post.audioSrc;
+    refresh();
     title.textContent = post.title;
     byline.textContent = type + ' · ' + post.author;
     remove.setAttribute('aria-label', post.title + ' устгах');
@@ -321,7 +374,7 @@ function renderPost(post) {
   };
   const actions = element('div', undefined, 'admin-actions');
   actions.append(button, remove);
-  card.append(title, byline, status, audioStatus, editor, actions, removeStatus);
+  card.append(title, byline, astroSummary, status, audioStatus, editor, actions, removeStatus);
   return card;
 }
 
@@ -487,6 +540,7 @@ function publicationStatus(item) {
 
 function itemActions(item, name, path, onVisibility, onDelete) {
   const actions = element('div', undefined, 'admin-actions');
+  if (!canManageAll) return actions;
   const toggle = element('button', item.hidden ? 'Дахин нийтлэх' : 'Буулгах', 'outline');
   const remove = element('button', 'Устгах', 'outline delete-button');
   toggle.type = remove.type = 'button';
@@ -682,6 +736,39 @@ handleForm(publishForm, async (data) => {
   return 'Бүтээлийг галерейд нийтэллээ.';
 });
 
+function renderFreePhotoList() {
+  freePhotoList.replaceChildren(...freePhotoItems.map((item) => {
+    const card = element('article', undefined, 'card admin-item');
+    if (!item.hidden) {
+      const preview = element('img', undefined, 'product-thumb');
+      preview.src = item.src;
+      preview.alt = item.title;
+      preview.loading = 'lazy';
+      card.append(preview);
+    }
+    const actions = itemActions(item, item.title, 'media/' + item.id, ({hidden}) => {
+      item.hidden = hidden;
+      renderFreePhotoList();
+    }, () => {
+      freePhotoItems = freePhotoItems.filter((photo) => photo.id !== item.id);
+      renderFreePhotoList();
+    });
+    card.append(element('h3', item.title), element('p', item.author),
+      element('p', item.hidden ? 'Буулгасан' : 'Нийтлэгдсэн'));
+    if (actions.children.length) card.append(actions);
+    return card;
+  }));
+  if (!freePhotoItems.length) freePhotoList.append(element('p', 'Чөлөөт зураг оруулаагүй байна.'));
+}
+
+handleForm(freePhotoForm, async (data) => {
+  const photo = await request('free-photos', data, 'POST');
+  freePhotoItems.unshift(photo);
+  renderFreePhotoList();
+  freePhotoForm.reset();
+  return 'Зургийг нүүр хуудсанд нийтэллээ.';
+});
+
 function resetNewsEditor() {
   editingNews = null;
   newsForm.reset();
@@ -738,6 +825,74 @@ handleForm(newsForm, async (data) => {
   return id ? 'Мэдээг шинэчиллээ.' : 'Мэдээг нийтэллээ.';
 });
 
+function resetProblemEditor() {
+  editingProblem = null;
+  problemForm.reset();
+  problemForm.elements.removeImage.closest('label').hidden = true;
+  problemForm.elements.removeVideo.closest('label').hidden = true;
+  problemForm.elements.removeAudio.closest('label').hidden = true;
+  problemEditorTitle.textContent = 'Бодлого нэмэх';
+  problemForm.querySelector('[type=submit]').textContent = 'Бодлого нийтлэх';
+  problemForm.querySelector('[role=status]').textContent = '';
+  cancelProblemEdit.hidden = true;
+}
+cancelProblemEdit.onclick = resetProblemEditor;
+
+function renderProblems() {
+  problemList.replaceChildren(...problemItems.map((item) => {
+    const card = element('article', undefined, 'card admin-item');
+    const edit = element('button', 'Засах / Тайлбарлах', 'outline');
+    edit.type = 'button';
+    edit.onclick = () => {
+      if (problemForm.querySelector('[type=submit]').disabled) return;
+      resetProblemEditor();
+      editingProblem = item.id;
+      for (const field of ['title','level','statement','answer','explanation','videoUrl']) {
+        problemForm.elements[field].value = item[field] || '';
+      }
+      problemForm.elements.removeImage.closest('label').hidden = !item.imageSrc;
+      problemForm.elements.removeVideo.closest('label').hidden = !item.video;
+      problemForm.elements.removeAudio.closest('label').hidden = !item.audioSrc;
+      problemEditorTitle.textContent = 'Бодлого засах · тайлбарлах';
+      problemForm.querySelector('[type=submit]').textContent = 'Өөрчлөлт хадгалах';
+      cancelProblemEdit.hidden = false;
+      problemForm.elements.title.focus();
+    };
+    const actions = itemActions(item, item.title, 'problems/' + item.id, (result) => {
+      problemItems = problemItems.map((entry) => entry.id === result.id ? result : entry);
+      renderProblems();
+    }, () => {
+      if (editingProblem === item.id) resetProblemEditor();
+      problemItems = problemItems.filter((entry) => entry.id !== item.id);
+      renderProblems();
+    });
+    actions.prepend(edit);
+    const meta = [
+      item.level ? 'Түвшин: ' + item.level : '',
+      item.explanation || item.video || item.audioSrc ? 'Тайлбартай' : 'Тайлбар оруулаагүй',
+    ].filter(Boolean).join(' · ');
+    card.append(
+      element('h3', item.title),
+      element('p', item.statement),
+      element('p', meta, 'muted'),
+      publicationStatus(item),
+      actions,
+    );
+    return card;
+  }));
+  if (!problemItems.length) problemList.append(element('p', 'Бодлого оруулаагүй байна.'));
+}
+
+handleForm(problemForm, async (data) => {
+  const id = editingProblem;
+  if (data.has('removeVideo')) data.delete('videoUrl');
+  const item = await request(id ? 'problems/' + id : 'problems', data, id ? 'PATCH' : 'POST');
+  problemItems = id ? problemItems.map((entry) => entry.id === id ? item : entry) : [item, ...problemItems];
+  renderProblems();
+  resetProblemEditor();
+  return id ? 'Бодлогыг шинэчиллээ.' : 'Бодлогыг нийтэллээ.';
+});
+
 function fillAd(ad) {
   currentAd = ad;
   for (const key of ['title','body','link']) adForm.elements[key].value = ad?.[key] || '';
@@ -757,6 +912,20 @@ function showAdState() {
   adToggle.textContent = currentAd?.hidden ? 'Дахин нийтлэх' : 'Буулгах';
 }
 
+adForm.elements.slot.onchange = () => {
+  fillAd(ads[adForm.elements.slot.value]);
+  adForm.querySelector('[role=status]').textContent = '';
+};
+
+function selectedAdPath() {
+  return 'ad/' + adForm.elements.slot.value;
+}
+
+function saveAdState(ad) {
+  ads[adForm.elements.slot.value] = ad;
+  fillAd(ad);
+}
+
 async function manageAd(task, message) {
   const unlock = lockControls(adForm);
   const feedback = adForm.querySelector('[role=status]');
@@ -770,20 +939,19 @@ async function manageAd(task, message) {
   }
 }
 adToggle.onclick = () => manageAd(async () => {
-  currentAd = await request('ad', {hidden:!currentAd.hidden});
-  showAdState();
+  saveAdState(await request(selectedAdPath(), {hidden:!currentAd.hidden}));
 }, currentAd.hidden ? 'Рекламыг дахин нийтэллээ.' : 'Рекламыг буулгалаа.');
 adDelete.onclick = () => {
   if (!window.confirm('Рекламыг бүрмөсөн устгах уу?')) return;
   manageAd(async () => {
-    await request('ad', null, 'DELETE');
-    fillAd(null);
+    await request(selectedAdPath(), null, 'DELETE');
+    saveAdState(null);
   }, 'Рекламыг устгалаа.');
 };
 
 handleForm(adForm, async (data) => {
-  const ad = await request('ad', data);
-  fillAd(ad);
+  const ad = await request(selectedAdPath(), data);
+  saveAdState(ad);
   return ad ? 'Рекламыг хадгаллаа.' : 'Рекламны зайг суллалаа.';
 });
 
@@ -813,7 +981,7 @@ handleForm(heroForm, async (data) => {
   const remaining = new DataTransfer();
   for (const file of files.slice(uploaded)) remaining.items.add(file);
   heroForm.elements.file.files = remaining.files;
-  let message = uploaded ? `${uploaded} видеог дараалалд нэмлээ.` : '';
+  let message = uploaded ? `${uploaded} видео нэмлээ. Нүүрэнд эхэлж тоглуулах бол «Нүүрэнд тавих» товчийг дарна уу.` : '';
   if (failure) message = [message, failure].filter(Boolean).join(' ');
   if (lastSrc) {
     try { await loadHeroClips(lastSrc); }
@@ -890,6 +1058,7 @@ function wireVideoChoice(form, urlName, removeName) {
 }
 wireVideoChoice(adviceForm, 'videoUrl', 'removeVideo');
 wireVideoChoice(newsForm, 'videoUrl', 'removeVideo');
+wireVideoChoice(problemForm, 'videoUrl', 'removeVideo');
 wireVideoChoice(adForm, 'videoUrl', 'removeVideo');
 
 handleForm(productForm, async (data) => {
@@ -918,30 +1087,33 @@ login.onsubmit = async (event) => {
     }, 'POST');
     sessionToken = token;
     passwordField.value = '';
-    if (account !== 'admin') {
-      showPanel(menu[0]);
-      setSignedIn(true);
-      logout.focus();
-      return;
-    }
-    const {orders, media, products, news, ad, advice, visits} = await request('dashboard');
-    ordersList.replaceChildren(...(orders.length ? orders.map(renderOrder) : [element('p', 'Захиалга алга байна.')]));
-    postsList.replaceChildren(...(media.length ? media.map(renderPost) : [element('p', 'Галерейд нийтлэл алга байна.')]));
-    productItems = products;
+    const canManage = account === 'admin';
+    const {orders = [], media = [], freePhotos = [], products = [], news = [], problems = [], ad, secondAd, advice = [], visits} = await request('dashboard');
+    setSignedIn(true, canManage);
+    freePhotoItems = freePhotos;
+    renderFreePhotoList();
     newsItems = news;
-    renderProducts();
+    problemItems = problems;
     renderNews();
-    fillAd(ad);
+    renderProblems();
     adviceItems = advice;
     adviceForm.elements.tip.replaceChildren(...advice.map(({id, title}) => {
       const option = element('option', title);
       option.value = id;
       return option;
     }));
-    adviceForm.elements.tip.value = 'meteor-showers';
+    if (advice.some(({id}) => id === 'meteor-showers')) adviceForm.elements.tip.value = 'meteor-showers';
     fillAdvice();
-    visitCount.textContent = currency.format(visits.count);
-    setSignedIn(true, true);
+    if (canManage) {
+      ordersList.replaceChildren(...(orders.length ? orders.map(renderOrder) : [element('p', 'Захиалга алга байна.')]));
+      postsList.replaceChildren(...(media.length ? media.map(renderPost) : [element('p', 'Галерейд нийтлэл алга байна.')]));
+      productItems = products;
+      renderProducts();
+      ads = {1:ad, 2:secondAd};
+      fillAd(ads[adForm.elements.slot.value]);
+      visitCount.textContent = currency.format(visits.count);
+    }
+    showPanel(menu[0]);
     logout.focus();
   } catch (error) {
     sessionToken = '';

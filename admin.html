@@ -1,11 +1,11 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="mn">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Админ хэсэг — AstroMN-АСТРО-МАРТ</title>
-  <link rel="stylesheet" href="/style.css?v=3">
-  <script src="/admin.js?v=3" defer></script>
+  <link rel="stylesheet" href="/style.css?v=10">
+  <script src="/admin.js?v=8" defer></script>
 </head>
 <body>
   <header class="top">
@@ -38,21 +38,24 @@
     <div id="dashboard" hidden>
       <nav class="admin-menu" aria-label="Админы цэс">
         <button type="button" data-panel="media-panel" aria-controls="media-panel" aria-pressed="true">Зураг, видео</button>
+        <button type="button" data-panel="free-photo-panel" aria-controls="free-photo-panel" aria-pressed="false">Чөлөөт зураг</button>
         <button type="button" data-panel="news-panel" aria-controls="news-panel" aria-pressed="false">Мэдээ</button>
         <button type="button" data-panel="ad-panel" aria-controls="ad-panel" aria-pressed="false">Реклам</button>
         <button type="button" data-panel="hero-panel" aria-controls="hero-panel" aria-pressed="false">Нүүр хуудасны видео</button>
         <button type="button" data-panel="advice-panel" aria-controls="advice-panel" aria-pressed="false">Ажиглалтын зөвлөгөө</button>
+        <button type="button" data-panel="problem-panel" aria-controls="problem-panel" aria-pressed="false">Одон орны бодлого</button>
         <button type="button" data-panel="product-panel" aria-controls="product-panel" aria-pressed="false">Дуран</button>
         <button type="button" data-panel="order-panel" aria-controls="order-panel" aria-pressed="false">Захиалга</button>
       </nav>
       <section id="hero-panel" aria-labelledby="hero-editor-title" hidden>
         <h2 id="hero-editor-title">Нүүр видео</h2>
         <form id="hero-editor" class="card admin-editor">
-          <label>Тоглуулах дараалал <select id="hero-clips"></select></label>
-          <video id="hero-preview" class="hero-preview" controls playsinline preload="metadata" aria-label="Одоогийн нүүр видео"></video>
+          <label>Нүүрэнд эхэлж тоглуулах видео <select id="hero-clips"></select></label>
+          <video id="hero-preview" class="hero-preview" controls playsinline preload="metadata" aria-label="Сонгосон видеог урьдчилж үзэх"></video>
+          <button class="outline" id="hero-set-active" type="button" disabled>Нүүрэнд тавих</button>
           <label>Видео нэмэх <input type="file" name="file" accept="video/mp4,video/webm,.mp4,.webm" multiple required></label>
           <p class="muted">Олон MP4 эсвэл WebM файл сонгож болно. Файл тус бүр 50 МБ хүртэл.</p>
-          <button class="button primary" type="submit">Дараалалд нэмэх</button>
+          <button class="button primary" type="submit">Видео нэмэх</button>
           <p role="status"></p>
         </form>
       </section>
@@ -91,6 +94,7 @@
             <label>Эсвэл YouTube холбоос <input name="youtube" type="url" maxlength="500"></label>
           </fieldset>
           <label>Бичгэн тайлбар (заавал биш) <textarea name="description" rows="3"></textarea></label>
+          <div id="publish-astro-meta"></div>
           <div id="publish-audio"></div>
           <div id="publish-donation"></div>
           <button class="button primary" type="submit">Галерейд нийтлэх</button>
@@ -100,6 +104,17 @@
           <h3 class="admin-list-title">Оруулсан нийтлэлүүд</h3>
           <div id="posts" class="admin-list"></div>
         </div>
+      </section>
+      <section id="free-photo-panel" aria-labelledby="free-photo-title" hidden>
+        <h2 id="free-photo-title">Чөлөөт зураг</h2>
+        <form id="publish-free-photo" class="card admin-editor">
+          <label>Зургийн нэр <input name="title" maxlength="80" required></label>
+          <label>Зохиогчийн нэр <input name="author" maxlength="60" required></label>
+          <label>Зураг (50 МБ хүртэл) <input name="image" type="file" accept="image/jpeg,image/png,image/webp" required></label>
+          <button class="button primary" type="submit">Зураг нийтлэх</button>
+          <p role="status"></p>
+        </form>
+        <div id="admin-free-photos" class="admin-list"></div>
       </section>
       <section id="news-panel" aria-labelledby="news-title" hidden>
         <h2 id="news-title">Одон орны мэдээ</h2>
@@ -125,9 +140,47 @@
         </form>
         <div id="admin-news" class="admin-list"></div>
       </section>
+      <section id="problem-panel" aria-labelledby="problem-title" hidden>
+        <h2 id="problem-title">Одон орны бодлого</h2>
+        <form id="problem-editor" class="card admin-editor">
+          <h3 id="problem-editor-title">Бодлого нэмэх</h3>
+          <label>Бодлогын нэр <input name="title" required maxlength="120"></label>
+          <label>Түвшин
+            <select name="level">
+              <option value="">Сонгоогүй</option>
+              <option value="Анхан">Анхан</option>
+              <option value="Дунд">Дунд</option>
+              <option value="Ахисан">Ахисан</option>
+            </select>
+          </label>
+          <label>Бодлогын өгөгдөл <textarea name="statement" required rows="4"></textarea></label>
+          <label>Хариу (заавал биш) <input name="answer" maxlength="200"></label>
+          <label>Бодолтын тайлбар (заавал биш) <textarea name="explanation" rows="6"></textarea></label>
+          <label>Бодлогын зураг <input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label>
+          <label class="advice-clear" hidden><input name="removeImage" type="checkbox"> Хадгалсан зургийг хасах</label>
+          <label>Тайлбар видео <input name="video" type="file" accept="video/mp4,video/webm"></label>
+          <label>Эсвэл видеоны холбоос <input name="videoUrl" type="url" maxlength="500"></label>
+          <label class="advice-clear" hidden><input name="removeVideo" type="checkbox"> Хадгалсан видеог хасах</label>
+          <p class="muted">Зураг болон видео тус бүр 50 МБ хүртэл.</p>
+          <div id="problem-audio"></div>
+          <label class="advice-clear" hidden><input name="removeAudio" type="checkbox"> Хадгалсан аудио тайлбарыг хасах</label>
+          <div class="admin-actions">
+            <button class="button primary" type="submit">Бодлого нийтлэх</button>
+            <button class="outline" id="cancel-problem-edit" type="button" hidden>Цуцлах</button>
+          </div>
+          <p role="status"></p>
+        </form>
+        <div id="admin-problems" class="admin-list"></div>
+      </section>
       <section id="ad-panel" aria-labelledby="ad-title" hidden>
         <h2 id="ad-title">Рекламны зай</h2>
         <form id="ad-editor" class="card admin-editor">
+          <label>Байршил
+            <select name="slot">
+              <option value="1">Зүүн талын реклам</option>
+              <option value="2">Баруун талын реклам</option>
+            </select>
+          </label>
           <label>Гарчиг <input name="title" required maxlength="100"></label>
           <label>Рекламны текст <textarea name="body" rows="3"></textarea></label>
           <label>Холбоос <input name="link" type="url" maxlength="500"></label>
@@ -183,6 +236,34 @@
       <audio controls hidden aria-label="Дууны бичлэгээ сонсох"></audio>
       <p class="muted" aria-live="polite"></p>
     </div>
+  </template>
+  <template id="astro-meta-fields">
+    <details class="admin-post-details">
+      <summary>Техник хангамж, байршил, гэрлийн бохирдол (заавал биш)</summary>
+      <div class="admin-post-form astro-meta-grid">
+        <label>Телескоп / Дуран <input name="telescope" maxlength="120" placeholder="Жишээ: Sky-Watcher 200/1000"></label>
+        <label>Камер <input name="camera" maxlength="120" placeholder="Жишээ: ZWO ASI2600MC Pro"></label>
+        <label>Суурь (Mount) <input name="mount" maxlength="120" placeholder="Жишээ: EQ6-R Pro"></label>
+        <label>Шүүлтүүр / Нэмэлт <input name="filters" maxlength="160" placeholder="Жишээ: Optolong L-eXtreme, OAG"></label>
+        <label class="astro-meta-wide">Авалтын тохиргоо <input name="exposure" maxlength="160" placeholder="Жишээ: 60 × 180с (3 цаг), Gain 100"></label>
+        <label>Байршил <input name="location" maxlength="120" placeholder="Жишээ: Тэрэлж, Монгол"></label>
+        <label>Авсан огноо <input name="capturedDate" type="date"></label>
+        <label class="astro-meta-wide">Гэрлийн бохирдол (Bortle)
+          <select name="bortle">
+            <option value="">Сонгоогүй</option>
+            <option value="1">Bortle 1 — Онцгой харанхуй тэнгэр</option>
+            <option value="2">Bortle 2 — Жинхэнэ харанхуй тэнгэр</option>
+            <option value="3">Bortle 3 — Хөдөөний тэнгэр</option>
+            <option value="4">Bortle 4 — Хөдөө / захын шилжилт</option>
+            <option value="5">Bortle 5 — Хотын зах</option>
+            <option value="6">Bortle 6 — Гэрэлтэй хотын зах</option>
+            <option value="7">Bortle 7 — Хот / захын шилжилт</option>
+            <option value="8">Bortle 8 — Хотын тэнгэр</option>
+            <option value="9">Bortle 9 — Хотын төв</option>
+          </select>
+        </label>
+      </div>
+    </details>
   </template>
   <template id="donation-fields">
     <details class="admin-post-details">

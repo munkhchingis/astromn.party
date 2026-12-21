@@ -1,6 +1,10 @@
-﻿const byId = (id) => document.getElementById(id);
+const byId = (id) => document.getElementById(id);
 const modal = byId('modal');
 const modalBody = byId('modal-body');
+const modalBackdrop = byId('modal-backdrop');
+const modalClose = modal.querySelector('.close');
+const nativeDialog = typeof modal.showModal === 'function';
+let modalTrigger;
 const video = byId('hero-video');
 const play = byId('play');
 const galleries = {image:byId('photos'), video:byId('videos')};
@@ -22,8 +26,20 @@ function element(tag, className, content) {
 }
 
 function show(title, ...children) {
-  modalBody.replaceChildren(element('h2', '', title), ...children);
-  if (!modal.open) modal.showModal();
+  const heading = element('h2', '', title);
+  heading.id = 'modal-title';
+  modalBody.replaceChildren(heading, ...children);
+  if (!modal.hasAttribute('open')) {
+    if (nativeDialog) modal.showModal();
+    else {
+      modalTrigger = document.activeElement;
+      modal.classList.add('modal-fallback');
+      modal.setAttribute('open', '');
+      modalBackdrop.hidden = false;
+      modalClose.focus();
+    }
+  }
+  modal.scrollTop = 0;
 }
 
 function pager(count, render, label) {
@@ -94,15 +110,34 @@ api('/api/hero-videos').then((clips) => {
   });
 }).catch(() => {});
 
-modal.querySelector('.close').onclick = () => modal.close();
-modal.addEventListener('close', () => {
+function clearModal() {
   modalBody.querySelectorAll('audio, video').forEach((player) => player.pause());
   modalBody.replaceChildren();
+}
+
+function closeModal() {
+  if (nativeDialog) modal.close();
+  else {
+    modal.removeAttribute('open');
+    modalBackdrop.hidden = true;
+    clearModal();
+    modalTrigger?.focus();
+  }
+}
+
+modalClose.onclick = modalBackdrop.onclick = closeModal;
+modal.addEventListener('close', () => {
+  if (!modal.hasAttribute('open')) clearModal();
 });
+if (!nativeDialog) {
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && modal.hasAttribute('open')) closeModal();
+  });
+}
 modal.addEventListener('click', (event) => {
   if (event.target !== modal) return;
   const box = modal.getBoundingClientRect();
-  if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) modal.close();
+  if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) closeModal();
 });
 
 function mediaNode(item, preview, autoplay = false) {
@@ -168,10 +203,53 @@ function mediaSlide(item) {
   return [...content, details];
 }
 
+const bortleLabels = {
+  '1':'Онцгой харанхуй тэнгэр',
+  '2':'Жинхэнэ харанхуй тэнгэр',
+  '3':'Хөдөөний тэнгэр',
+  '4':'Хөдөө / захын шилжилт',
+  '5':'Хотын зах',
+  '6':'Гэрэлтэй хотын зах',
+  '7':'Хот / захын шилжилт',
+  '8':'Хотын тэнгэр',
+  '9':'Хотын төв',
+};
+
+function astroTechCard(data) {
+  const rows = [
+    ['Телескоп / Дуран', data.telescope],
+    ['Камер', data.camera],
+    ['Суурь (Mount)', data.mount],
+    ['Шүүлтүүр / Нэмэлт', data.filters],
+    ['Авалтын тохиргоо', data.exposure],
+    ['Байршил', data.location],
+    ['Авсан огноо', data.capturedDate ? data.capturedDate.replaceAll('-', '.') : ''],
+    ['Гэрлийн бохирдол', data.bortle ? 'Bortle ' + data.bortle + (bortleLabels[data.bortle] ? ' — ' + bortleLabels[data.bortle] : '') : ''],
+  ].filter(([, value]) => Boolean(value));
+  if (!rows.length) return null;
+  const card = element('section', 'astro-tech-card');
+  const head = element('div', 'astro-tech-head');
+  head.append(element('h3', '', 'Техник хангамж ба зураг авалт'));
+  if (data.bortle) {
+    const badge = element('span', 'bortle-badge', 'Bortle ' + data.bortle);
+    badge.dataset.bortle = data.bortle;
+    head.append(badge);
+  }
+  const grid = element('dl', 'astro-tech-grid');
+  for (const [label, value] of rows) {
+    const item = element('div', 'astro-tech-item');
+    item.append(element('dt', '', label), element('dd', '', value));
+    grid.append(item);
+  }
+  card.append(head, grid);
+  return card;
+}
+
 async function loadMediaDetails(item, details) {
   try {
     const endpoint = '/api/media/' + item.id;
-    const {description, bank, holder, account, comments, primary, imageSrc, video, audioSrc} = await api(endpoint);
+    const data = await api(endpoint);
+    const {description, bank, holder, account, comments, primary, imageSrc, video, audioSrc} = data;
     if (!details.isConnected) return;
     if (item.type === 'image') {
       if (primary?.type === 'video') details.append(...videoContent(primary.youtubeId
@@ -182,6 +260,8 @@ async function loadMediaDetails(item, details) {
       const photo = primary?.type === 'image' ? primary.src : imageSrc;
       if (photo) details.append(mediaNode({type:'image',src:photo,title:item.title}, false));
     }
+    const techCard = astroTechCard(data);
+    if (techCard) details.append(techCard);
     if (description) details.append(element('p', 'preserve-lines', description));
     if (audioSrc) details.append(...audioContent(audioSrc));
     if (account) {
@@ -372,6 +452,8 @@ function renderGallery(type) {
       };
       const body = element('div', 'card-body');
       body.append(element('h3', '', item.title), element('p', '', item.author));
+      const meta = [item.location, item.bortle ? 'Bortle ' + item.bortle : ''].filter(Boolean).join(' · ');
+      if (meta) body.append(element('p', 'gallery-meta', meta));
       card.append(thumbnail, body);
       return card;
     }));
@@ -379,6 +461,52 @@ function renderGallery(type) {
   gallery.replaceChildren();
   section.querySelector('.gallery-pages').replaceChildren(pages.controls);
   pages.go(0);
+}
+
+let publishedFreePhotos = [];
+let freePhotoTimer;
+let freePhotosPlaying = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function renderFreePhotos() {
+  const photos = publishedFreePhotos.length ? publishedFreePhotos : media.filter((item) => item.type === 'image').slice(0, 4);
+  const slideshow = byId('free-photo-slideshow');
+  const button = byId('free-photo');
+  const controls = byId('free-photo-controls');
+  const toggle = byId('free-photo-play');
+  let current = 0;
+
+  clearInterval(freePhotoTimer);
+  slideshow.hidden = !photos.length;
+  controls.hidden = photos.length < 2;
+  if (!photos.length) return;
+
+  function showPhoto(index) {
+    current = (index + photos.length) % photos.length;
+    const item = photos[current];
+    button.setAttribute('aria-label', item.title + ' үзэх');
+    button.replaceChildren(mediaNode(item, true));
+  }
+
+  function updatePlayback() {
+    clearInterval(freePhotoTimer);
+    toggle.textContent = freePhotosPlaying ? 'Түр зогсоох' : 'Тоглуулах';
+    if (!freePhotosPlaying || photos.length < 2) return;
+    freePhotoTimer = setInterval(() => {
+      if (!document.hidden && !modal.hasAttribute('open') && !slideshow.matches(':hover, :focus-within')) {
+        showPhoto(current + 1);
+      }
+    }, 5000);
+  }
+
+  button.onclick = () => openSlides(photos, current, mediaSlide, 'Чөлөөт зураг гүйлгэх');
+  byId('free-photo-previous').onclick = () => showPhoto(current - 1);
+  byId('free-photo-next').onclick = () => showPhoto(current + 1);
+  toggle.onclick = () => {
+    freePhotosPlaying = !freePhotosPlaying;
+    updatePlayback();
+  };
+  showPhoto(0);
+  updatePlayback();
 }
 
 async function refreshGallery() {
@@ -392,6 +520,14 @@ async function refreshGallery() {
     section.querySelector('[role=status]').textContent = message;
     renderGallery(type);
   }
+  if (!publishedFreePhotos.length) renderFreePhotos();
+}
+
+async function loadFreePhotos() {
+  try {
+    publishedFreePhotos = await api('/api/free-photos');
+    if (publishedFreePhotos.length) renderFreePhotos();
+  } catch {}
 }
 
 function wireForm(form, submit) {
@@ -421,12 +557,23 @@ function videoContent(video, title) {
   return [externalLink(video.url, 'Видеоны холбоос нээх')];
 }
 
-function articleContent({title,body,source,imageSrc,video,audioSrc}) {
+function articleContent({title,summary,body,source,imageSrc,video,audioSrc}, expandable = false) {
   const content = element('div', 'advice-detail');
   if (imageSrc) content.append(mediaNode({type:'image',src:imageSrc,title}, false));
-  if (body) content.append(element('p', 'preserve-lines', body));
+  if (expandable && summary && summary.trim() !== body?.trim()) {
+    content.append(element('p', 'preserve-lines', summary));
+  }
+  if (!expandable && body) content.append(element('p', 'preserve-lines', body));
   content.append(...videoContent(video, title), ...audioContent(audioSrc));
-  if (source) content.append(externalLink(source, 'Эх сурвалж'));
+  if (expandable && body) {
+    const details = element('details', 'news-read-more');
+    const toggle = element('summary', '', 'Дэлгэрэнгүй унших');
+    const text = element('p', 'preserve-lines', body);
+    text.lang = 'mn';
+    details.append(toggle, text);
+    content.append(details);
+  }
+  if (source) content.append(externalLink(source, expandable ? 'Эх нийтлэл (англиар)' : 'Эх сурвалж'));
   return content;
 }
 
@@ -457,29 +604,143 @@ async function loadAdvice() {
   }
 }
 
-async function loadNews() {
-  const list = byId('news-list');
-  const status = byId('news-status');
+function problemSlide(item) {
+  const content = element('div', 'advice-detail');
+  if (item.level) content.append(element('span', 'problem-level', item.level));
+  if (item.imageSrc) content.append(mediaNode({type:'image', src:item.imageSrc, title:item.title}, false));
+  content.append(element('p', 'preserve-lines', item.statement));
+  const hasSolution = item.answer || item.explanation || item.video || item.audioSrc;
+  if (hasSolution) {
+    const details = element('details', 'news-read-more problem-solution');
+    details.append(element('summary', '', 'Тайлбар ба хариу үзэх'));
+    const solution = element('div');
+    if (item.answer) {
+      const answerBox = element('p', 'problem-answer');
+      answerBox.append(element('strong', '', 'Хариу: '), document.createTextNode(item.answer));
+      solution.append(answerBox);
+    }
+    if (item.explanation) solution.append(element('p', 'preserve-lines', item.explanation));
+    solution.append(...videoContent(item.video, item.title + ' · Тайлбар'), ...audioContent(item.audioSrc));
+    details.append(solution);
+    content.append(details);
+  }
+  return [content];
+}
+
+async function loadProblems() {
+  const list = byId('problems-list');
+  const status = byId('problems-status');
+  const pagesBox = byId('problems-pages');
   try {
-    const items = await api('/api/news');
+    const items = await api('/api/problems');
     if (!items.length) {
-      status.textContent = 'Одоогоор шинэ мэдээ алга.';
+      status.textContent = 'Одоогоор бодлого оруулаагүй байна.';
+      pagesBox.replaceChildren();
       return;
     }
-    const dateFormat = new Intl.DateTimeFormat('en', {
-      year:'numeric', month:'2-digit', day:'2-digit', timeZone:'Asia/Ulaanbaatar',
-    });
+    status.textContent = '';
+    const pageSize = 6;
+    const pages = pager(Math.ceil(items.length / pageSize), (page) => {
+      const start = page * pageSize;
+      list.replaceChildren(...items.slice(start, start + pageSize).map((item, index) => {
+        const card = element('article', 'card problem-card');
+        if (item.imageSrc) {
+          const thumb = element('img', 'cover');
+          thumb.src = item.imageSrc;
+          thumb.alt = item.title;
+          thumb.loading = 'lazy';
+          card.append(thumb);
+        }
+        const body = element('div', 'card-body');
+        if (item.level) body.append(element('span', 'problem-level', item.level));
+        const button = element('button', 'outline', item.explanation || item.answer || item.video || item.audioSrc ? 'Бодох · Тайлбар үзэх' : 'Бодлого үзэх');
+        button.type = 'button';
+        button.onclick = () => openSlides(items, start + index, problemSlide, 'Бодлого гүйлгэх');
+        body.append(element('h3', '', item.title), element('p', 'problem-excerpt', item.statement), button);
+        card.append(body);
+        return card;
+      }));
+    }, 'Бодлогын хуудас');
+    pagesBox.replaceChildren(pages.controls);
+    pages.go(0);
+  } catch {
+    status.textContent = 'Бодлогуудыг ачаалж чадсангүй.';
+  }
+}
+
+const newsDateFormat = new Intl.DateTimeFormat('en', {
+  year:'numeric', month:'2-digit', day:'2-digit', timeZone:'Asia/Ulaanbaatar',
+});
+let newsRequest = 0;
+
+function setupNewsDates() {
+  const select = byId('news-date');
+  const previous = byId('news-day-prev');
+  const next = byId('news-day-next');
+  const parts = newsDateFormat.formatToParts(new Date());
+  const today = ['year', 'month', 'day'].map(type => parts.find(part => part.type === type).value).join('-');
+  const anchor = Date.parse(today + 'T00:00:00Z');
+  const choices = Array.from({length:11}, (_, daysAgo) => {
+    const day = new Date(anchor - daysAgo * 86400000).toISOString().slice(0, 10);
+    const label = (daysAgo === 0 ? 'Өнөөдөр · ' : daysAgo === 1 ? 'Өчигдөр · ' : '') + day.replaceAll('-', '.');
+    const option = element('option', '', label);
+    option.value = day;
+    return option;
+  });
+  select.replaceChildren(...choices);
+  function syncStepButtons() {
+    if (previous) previous.disabled = select.selectedIndex >= select.options.length - 1;
+    if (next) next.disabled = select.selectedIndex <= 0;
+  }
+  function selectByOffset(delta) {
+    const target = select.selectedIndex + delta;
+    if (target < 0 || target >= select.options.length) return;
+    select.selectedIndex = target;
+    syncStepButtons();
+    loadNews(select.value);
+  }
+  select.addEventListener('change', () => {
+    syncStepButtons();
+    loadNews(select.value);
+  });
+  if (previous) previous.onclick = () => selectByOffset(1);
+  if (next) next.onclick = () => selectByOffset(-1);
+  syncStepButtons();
+  loadNews(select.value);
+}
+
+async function loadNews(day) {
+  const request = ++newsRequest;
+  const list = byId('news-list');
+  const status = byId('news-status');
+  list.replaceChildren();
+  byId('news-pages').replaceChildren();
+  status.textContent = 'Мэдээг уншиж байна…';
+  try {
+    const items = await api('/api/news?date=' + encodeURIComponent(day));
+    if (request !== newsRequest) return;
+    if (!items.length) {
+      status.textContent = 'Энэ өдөр нийтэлсэн мэдээ алга.';
+      return;
+    }
+    status.textContent = '';
     const rows = items.map((item, index) => {
       const row = element('li', 'news-row');
-      const parts = dateFormat.formatToParts(new Date(item.created));
+      const parts = newsDateFormat.formatToParts(new Date(item.created));
       const dateText = ['year', 'month', 'day'].map((type) => parts.find((part) => part.type === type).value).join('.');
       const date = element('time', 'muted', dateText);
       date.dateTime = item.created;
       const button = element('button', 'news-link', item.title);
       button.type = 'button';
-      button.onclick = () => openSlides(items, index, (article) => [articleContent(article)], 'Мэдээ гүйлгэх');
+      button.onclick = () => openSlides(items, index, (article) => [articleContent(article, true)], 'Мэдээ гүйлгэх');
       const title = element('h3');
       title.append(button);
+      const photo = element('img', 'news-thumbnail');
+      photo.src = item.imageSrc || '';
+      photo.alt = '';
+      photo.loading = 'lazy';
+      if (item.imageSrc) row.append(photo);
+      else if (item.video) row.append(element('span', 'muted', 'Видео мэдээ'));
       row.append(date, title, element('p', 'muted news-summary', item.summary));
       return row;
     });
@@ -490,9 +751,11 @@ async function loadNews() {
     byId('news-pages').replaceChildren(pages.controls);
     pages.go(0);
   } catch {
-    status.textContent = 'Мэдээг ачаалж чадсангүй.';
+    if (request === newsRequest) status.textContent = 'Мэдээг ачаалж чадсангүй.';
   }
 }
+
+let youtubeAdApi;
 
 function startYouTubeAd(frame) {
   const connect = () => {
@@ -506,19 +769,21 @@ function startYouTubeAd(frame) {
   if (window.YT?.Player) {
     connect();
   } else {
-    window.onYouTubeIframeAPIReady = connect;
-    const script = element('script');
-    script.src = 'https://www.youtube.com/iframe_api';
-    script.async = true;
-    document.head.append(script);
+    youtubeAdApi ??= new Promise((resolve) => {
+      window.onYouTubeIframeAPIReady = resolve;
+      const script = element('script');
+      script.src = 'https://www.youtube.com/iframe_api';
+      script.async = true;
+      document.head.append(script);
+    });
+    youtubeAdApi.then(connect);
   }
 }
 
-async function loadAd() {
+async function loadAd(path, banner) {
   try {
-    const ad = await api('/api/ad');
+    const ad = await api(path);
     if (!ad) return;
-    const banner = byId('ad-banner');
     if (ad.video) {
       const player = mediaNode({
         type:'video', src:ad.video.url, youtubeId:ad.video.id, title:ad.title
@@ -541,7 +806,13 @@ async function loadAd() {
         banner.replaceChildren(link);
       } else banner.replaceChildren(image);
     } else {
-      banner.replaceChildren(element('strong', 'ad-banner-title', ad.title));
+      const title = element('strong', 'ad-banner-title', ad.title);
+      if (ad.link) {
+        const link = externalLink(ad.link, '');
+        link.className = '';
+        link.append(title);
+        banner.replaceChildren(link);
+      } else banner.replaceChildren(title);
     }
   } catch {}
 }
@@ -709,7 +980,8 @@ function setupShopTrack(track) {
   previous.onclick = () => move(-1);
   next.onclick = () => move(1);
   track.addEventListener('scroll', updateControls, {passive:true});
-  new ResizeObserver(updateControls).observe(track);
+  if (typeof ResizeObserver === 'function') new ResizeObserver(updateControls).observe(track);
+  else window.addEventListener('resize', updateControls);
   updateControls();
 }
 
@@ -747,11 +1019,110 @@ async function loadShop() {
 }
 
 for (const type of Object.keys(galleries)) renderGallery(type);
+renderFreePhotos();
 refreshGallery();
+loadFreePhotos();
 openVideoLink();
 loadShop();
-loadNews();
-loadAd();
+setupNewsDates();
+loadAd('/api/ad', byId('ad-banner'));
+loadAd('/api/ad/2', byId('ad-banner-2'));
 loadAdvice();
+loadProblems();
 
+const livePanel = byId('live-stream-panel');
+if (livePanel) {
+  const liveFrame = byId('iss-live-frame');
+  const liveStatus = byId('live-stream-status');
+  const liveToggle = byId('iss-live-expand');
+  const liveLink = byId('live-stream-link');
+  const liveSchedule = byId('live-stream-schedule');
+  const liveAlternate = byId('iss-live-alternate');
+  const liveDescription = byId('live-stream-description');
+  const choices = {
+    iss: {
+      label:'ОУСС',
+      description:'Олон улсын сансрын станцын гаднах камераар Дэлхийг ажиглана. Станц сүүдэрт орох, эсвэл холбоо шилжих үед дүрс түр тасарч болно.',
+      watch:'https://www.youtube.com/watch?v=zY-ep8L9KGQ',
+      schedule:'https://www.nasa.gov/live/',
+      scheduleLabel:'NASA-ийн албан ёсны хуудас',
+    },
+    nasa: {
+      label:'NASA',
+      description:'NASA-ийн сансрын нислэг, судалгааны арга хэмжээ болон хөөргөлтийн албан ёсны дамжуулалт. Цаг, сэдвийг NASA-ийн хөтөлбөрөөс шалгана уу.',
+      watch:'https://plus.nasa.gov/',
+      schedule:'https://www.nasa.gov/live/',
+      scheduleLabel:'NASA-ийн шууд хөтөлбөр',
+    },
+    spacex: {
+      label:'SpaceX',
+      description:'SpaceX-ийн хөөргөлт болон нислэгийн албан ёсны дамжуулалт. Тус компани YouTube-д зэрэг дамжуулахгүй үед хөөргөлтийн хуудас эсвэл X сувгаар нь үзэж болно.',
+      watch:'https://www.spacex.com/launches',
+      schedule:'https://x.com/SpaceX',
+      scheduleLabel:'SpaceX-ийн албан ёсны X',
+    },
+  };
+  let selected = 'iss';
+  let alternate = false;
+  let streams;
+  let loading = true;
+
+  function renderLive() {
+    const choice = choices[selected];
+    const stream = selected === 'iss' && alternate ? streams?.alternate : streams?.[selected];
+    const id = stream?.id || (selected === 'iss' && !streams ? 'zY-ep8L9KGQ' : '');
+    const playable = /^[\w-]{11}$/.test(id);
+    const url = playable ? 'https://www.youtube-nocookie.com/embed/' + id + '?cc_load_policy=1&cc_lang_pref=mn&playsinline=1' : '';
+    liveFrame.hidden = !playable;
+    if (url && liveFrame.getAttribute('src') !== url) liveFrame.src = url;
+    if (!url && liveFrame.hasAttribute('src')) liveFrame.removeAttribute('src');
+    liveFrame.title = choice.label + ' шууд дамжуулалт';
+    liveStatus.textContent = stream ? 'Одоо шууд' : loading ? 'Шууд төлөв шалгаж байна…' : 'Идэвхтэй YouTube дамжуулалт олдсонгүй';
+    liveStatus.classList.toggle('is-live', Boolean(stream));
+    liveDescription.textContent = choice.description;
+    liveToggle.hidden = !playable;
+    liveLink.href = playable ? 'https://www.youtube.com/watch?v=' + id : choice.watch;
+    liveLink.textContent = playable || selected === 'iss' ? 'YouTube дээр үзэх' : selected === 'nasa' ? 'NASA+ дээр үзэх' : 'SpaceX хөөргөлт үзэх';
+    liveSchedule.href = choice.schedule;
+    liveSchedule.textContent = choice.scheduleLabel;
+    liveAlternate.hidden = selected !== 'iss' || !streams?.alternate;
+    liveAlternate.textContent = alternate ? 'Үндсэн камер' : 'Өөр камераар үзэх';
+    for (const button of livePanel.querySelectorAll('[data-live-channel]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.liveChannel === selected));
+    }
+  }
+
+  livePanel.addEventListener('click', event => {
+    const button = event.target.closest('[data-live-channel]');
+    if (!button) return;
+    selected = button.dataset.liveChannel;
+    alternate = false;
+    renderLive();
+  });
+  liveAlternate.onclick = () => {
+    alternate = !alternate;
+    renderLive();
+  };
+  liveToggle.onclick = () => {
+    const player = element('iframe', 'youtube-player');
+    player.src = liveFrame.src;
+    player.title = liveFrame.title;
+    player.allow = liveFrame.allow;
+    player.referrerPolicy = liveFrame.referrerPolicy;
+    player.allowFullscreen = true;
+    show(player.title, player, element('p', 'muted', choices[selected].description),
+      externalLink(liveLink.href, liveLink.textContent));
+  };
+
+  async function refreshLive() {
+    try { streams = await api('/api/live-streams'); }
+    catch {}
+    loading = false;
+    if (alternate && !streams?.alternate) alternate = false;
+    renderLive();
+  }
+  renderLive();
+  refreshLive();
+  setInterval(() => { if (!document.hidden) refreshLive(); }, 90_000);
+}
 
