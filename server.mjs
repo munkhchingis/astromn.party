@@ -471,6 +471,7 @@ const publicFiles = {
   '/assets/quiet-space.jpg':['assets/quiet-space.jpg','image/jpeg'],
   '/assets/logo-mark.svg':['assets/logo-mark.svg','image/svg+xml'],
   '/assets/logo-bear.svg':['assets/logo-bear.svg','image/svg+xml'],
+  '/assets/logo-bear-hat.svg':['assets/logo-bear-hat.svg','image/svg+xml'],
   '/admin-login':['admin.html','text/html; charset=utf-8'],
   '/admin.js':['admin.js','text/javascript; charset=utf-8'],
   '/video.mp4':['video.mp4','video/mp4'],

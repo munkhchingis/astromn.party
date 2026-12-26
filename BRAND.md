@@ -66,6 +66,10 @@ site makes no requests to outside font services.
 - Behind the page: a sparse star field that twinkles and turns once every 90 minutes. Paused when the tab is hidden.
 - The free-photo slideshow starts on a random photo.
 - "Reduce motion": no video (still space photo), still stars.
+- **New Year season (15 Dec – 10 Jan, automatic):** the logo bear wears a Santa hat
+  (`assets/logo-bear-hat.svg`), sparse snowflakes fall over the page and settle in a growing layer on
+  top of the footer. With "reduce motion" no snow falls but the layer is shown. Test outside the
+  season with `?season=newyear`; turn it off with `?season=off`.
 
 ## Shapes and components
 - **Radius:** square. `--radius: 0` for cards and panels, `--radius-sm: 2px` for controls. The

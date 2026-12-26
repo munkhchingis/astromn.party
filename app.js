@@ -1262,3 +1262,167 @@ setInterval(() => { if (!document.hidden) renderSky(); }, 30_000);
   document.addEventListener('visibilitychange', start);
   reducedMotion.addEventListener('change', start);
 })();
+
+// ---- New Year season (15 Dec – 10 Jan) -----------------------------------------------------
+// The logo bear wears a Santa hat. Snowflakes drift down over the page and settle on top of the footer, where the snow slowly
+// builds up and slides off steep spots. The footer starts with a thin layer so the effect shows
+// even before any flake lands. With "reduce motion" no snow falls; the layer is still drawn.
+// Force it on or off with ?season=newyear or ?season=off.
+(() => {
+  const footer = document.querySelector('.site-footer');
+  const today = new Date();
+  const inSeason = (today.getMonth() === 11 && today.getDate() >= 15) || (today.getMonth() === 0 && today.getDate() <= 10);
+  const forced = new URLSearchParams(location.search).get('season');
+  if (!footer || forced === 'off' || (!inSeason && forced !== 'newyear')) return;
+  document.documentElement.classList.add('season-newyear');
+  for (const bear of document.querySelectorAll('.logo-bear')) {
+    bear.height = 710; // the hat version is taller (extra room above the head)
+    bear.src = '/assets/logo-bear-hat.svg';
+    bear.classList.add('has-hat');
+  }
+
+  const pileHeight = 40, step = 4;
+  const pile = document.createElement('canvas');
+  pile.className = 'snow-pile';
+  pile.setAttribute('aria-hidden', 'true');
+  footer.prepend(pile);
+  const pileContext = pile.getContext('2d');
+  let depth = [], pileWidth = 0, maxDepth = 30, dirty = true;
+
+  function sizePile() {
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    pileWidth = footer.clientWidth;
+    pile.width = Math.round(pileWidth * ratio);
+    pile.height = Math.round(pileHeight * ratio);
+    pileContext.setTransform(ratio, 0, 0, ratio, 0, 0);
+    maxDepth = pileWidth < 700 ? 22 : 30;
+    const columns = Math.ceil(pileWidth / step) + 1;
+    const old = depth;
+    depth = Array.from({length:columns}, (_, i) => old.length
+      ? old[Math.min(old.length - 1, Math.round(i * (old.length - 1) / Math.max(1, columns - 1)))]
+      : 7 + 2.5 * Math.sin(i * 0.09) + 2.5 * Math.sin(i * 0.031 + 1));
+    dirty = true;
+  }
+
+  function settle(i) {
+    // Let snow slide sideways off spots steeper than about 1px per column.
+    for (let pass = 0; pass < 4; pass++) {
+      for (let j = Math.max(1, i - 10); j < Math.min(depth.length - 1, i + 11); j++) {
+        for (const k of [j - 1, j + 1]) {
+          const drop = depth[j] - depth[k];
+          if (drop > 1.2) { depth[j] -= (drop - 1.2) / 3; depth[k] += (drop - 1.2) / 3; }
+        }
+      }
+    }
+  }
+
+  function deposit(x, size) {
+    const i = Math.round(x / step);
+    for (let d = -3; d <= 3; d++) {
+      const j = i + d;
+      if (j >= 0 && j < depth.length) depth[j] = Math.min(maxDepth, depth[j] + size * 0.4 * (1 - Math.abs(d) / 4));
+    }
+    settle(i);
+    dirty = true;
+  }
+
+  function drawPile() {
+    if (!dirty) return;
+    dirty = false;
+    pileContext.clearRect(0, 0, pileWidth, pileHeight);
+    pileContext.beginPath();
+    pileContext.moveTo(0, pileHeight);
+    pileContext.lineTo(0, pileHeight - depth[0]);
+    for (let i = 1; i < depth.length; i++) {
+      const x0 = (i - 1) * step, y0 = pileHeight - depth[i - 1];
+      const x1 = i * step, y1 = pileHeight - depth[i];
+      pileContext.quadraticCurveTo(x0, y0, (x0 + x1) / 2, (y0 + y1) / 2);
+    }
+    pileContext.lineTo(pileWidth, pileHeight - depth[depth.length - 1]);
+    pileContext.lineTo(pileWidth, pileHeight);
+    pileContext.closePath();
+    const shade = pileContext.createLinearGradient(0, pileHeight - maxDepth, 0, pileHeight);
+    shade.addColorStop(0, '#f5f7fc');
+    shade.addColorStop(1, '#c9d3e8');
+    pileContext.fillStyle = shade;
+    pileContext.fill();
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.className = 'snow-fall';
+  canvas.setAttribute('aria-hidden', 'true');
+  document.body.append(canvas);
+  const context = canvas.getContext('2d');
+  let flakes = [], width, height, frame, last = 0;
+
+  function spawn(flake, anywhere) {
+    flake.x = Math.random() * width;
+    flake.y = anywhere ? Math.random() * height : -4 - Math.random() * 40;
+    flake.size = 0.8 + Math.random() ** 2 * 2.2;
+    flake.fall = 14 + flake.size * 11 + Math.random() * 8;
+    flake.sway = 6 + Math.random() * 14;
+    flake.rate = 0.4 + Math.random() * 0.8;
+    flake.phase = Math.random() * Math.PI * 2;
+    flake.alpha = 0.35 + Math.random() * 0.45;
+    return flake;
+  }
+
+  function build() {
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    width = window.innerWidth;
+    height = window.innerHeight;
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.fillStyle = '#ffffff'; // resizing the canvas resets its drawing state
+    const count = Math.min(90, Math.round(width * height / 15000));
+    flakes = Array.from({length:count}, () => spawn({}, true));
+  }
+
+  function loop(time) {
+    frame = requestAnimationFrame(loop);
+    const dt = Math.min(0.05, (time - (last || time)) / 1000);
+    last = time;
+    const box = footer.getBoundingClientRect();
+    const footerShown = box.top < height;
+    context.clearRect(0, 0, width, height);
+    for (const flake of flakes) {
+      flake.y += flake.fall * dt;
+      flake.x += Math.sin(time / 1000 * flake.rate + flake.phase) * flake.sway * dt;
+      if (footerShown) {
+        const column = Math.round((flake.x - box.left) / step);
+        if (column >= 0 && column < depth.length && flake.y >= box.top - depth[column]) {
+          deposit(flake.x - box.left, flake.size);
+          spawn(flake);
+          continue;
+        }
+      }
+      if (flake.y > height + 4) { spawn(flake); continue; }
+      context.globalAlpha = flake.alpha;
+      context.beginPath();
+      context.arc(flake.x, flake.y, flake.size, 0, Math.PI * 2);
+      context.fill();
+    }
+    context.globalAlpha = 1;
+    drawPile();
+  }
+
+  function start() {
+    cancelAnimationFrame(frame);
+    last = 0;
+    context.clearRect(0, 0, width, height);
+    drawPile();
+    if (!reducedMotion.matches && !document.hidden) frame = requestAnimationFrame(loop);
+  }
+
+  build();
+  sizePile();
+  start();
+  let resizeTimer;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => { build(); sizePile(); start(); }, 150);
+  });
+  document.addEventListener('visibilitychange', start);
+  reducedMotion.addEventListener('change', start);
+})();
