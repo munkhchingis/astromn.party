@@ -830,3 +830,12 @@ h1, h2, h3 { letter-spacing: -.01em; }
 .season-newyear .site-footer { position: relative; }
 .snow-pile { position: absolute; left: 0; top: -40px; width: 100%; height: 40px; pointer-events: none; }
 .snow-fall { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 90; pointer-events: none; }
+
+/* Admin file pickers in Mongolian (admin.js): real input kept for keyboard and validation */
+.file-pick-input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+.file-pick { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 6px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--bg-deep); cursor: pointer; }
+.file-pick-button { flex: none; padding: 7px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--panel-2); color: var(--white); font-weight: 600; font-size: 14px; }
+.file-pick:hover .file-pick-button { border-color: var(--accent-line); }
+.file-pick-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-soft); font-size: 14px; }
+.file-pick-input:focus-visible + .file-pick { outline: 2px solid var(--accent); outline-offset: 4px; }
+label:has(> .file-pick-input), .audio-recorder label { position: relative; }

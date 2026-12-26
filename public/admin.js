@@ -1167,3 +1167,41 @@ logout.onclick = () => {
   setSignedIn(false);
   notice.textContent = '';
 };
+
+// ---- File pickers in Mongolian ---------------------------------------------------------------
+// The browser's own file box says "Choose File / No file chosen" in the computer's language.
+// Each one gets a Mongolian button and file name next to it; the real input stays for keyboard,
+// validation and uploads. Admin code also clears inputs directly, so names are re-read regularly.
+const filePickLabel = (input) => {
+  const files = [...(input.files || [])];
+  if (!files.length) return input.multiple ? 'Файл сонгоогүй (хэд хэдийг сонгож болно)' : 'Файл сонгоогүй';
+  return files.length === 1 ? files[0].name : files.length + ' файл сонгосон';
+};
+
+function refreshFilePicks() {
+  for (const input of document.querySelectorAll('input[type="file"][data-pick]')) {
+    const name = input.nextElementSibling?.querySelector('.file-pick-name');
+    const text = filePickLabel(input);
+    if (name && name.textContent !== text) name.textContent = text;
+  }
+}
+
+function enhanceFilePicks(root = document) {
+  for (const input of root.querySelectorAll('input[type="file"]:not([data-pick])')) {
+    input.dataset.pick = '';
+    input.classList.add('file-pick-input');
+    const pick = document.createElement('span');
+    pick.className = 'file-pick';
+    pick.setAttribute('aria-hidden', 'true');
+    pick.innerHTML = '<span class="file-pick-button">Файл сонгох</span><span class="file-pick-name"></span>';
+    if (!input.closest('label')) pick.addEventListener('click', () => input.click());
+    input.after(pick);
+  }
+  refreshFilePicks();
+}
+
+enhanceFilePicks();
+document.addEventListener('change', (event) => { if (event.target.matches?.('input[type="file"]')) refreshFilePicks(); });
+document.addEventListener('reset', () => setTimeout(refreshFilePicks));
+new MutationObserver(() => enhanceFilePicks()).observe(document.body, {childList:true, subtree:true});
+setInterval(() => { if (!document.hidden) refreshFilePicks(); }, 700);
