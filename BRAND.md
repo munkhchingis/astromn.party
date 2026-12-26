@@ -2,15 +2,15 @@
 
 Taken from the АСТРО-МАРТ shop poster, set as an **observatory logbook**. The website (AstroMN) and printed material share one look:
 a deep night sky, clean white type and one warm amber accent. Design tokens live at the top of
-`style.css`; use the token names and avoid raw hex values.
+`public/style.css`; use the token names and avoid raw hex values.
 
 ## Names
 - **АСТРО-МАРТ** is the shop and the company. It appears in the © line, on print and on social media.
 - **Logo** (supplied by the shop): a white bear carrying the Big Dipper in deep purple (Ursa Major),
   then the wordmark "АСТРО-" (white) + "МАРТ" (lavender `--logo-lavender` #b9a9f9) and the tagline
-  "Монголын тэнгэрээс орчлон ертөнц рүү" (`--logo-lavender-soft`). The bear is `assets/logo-bear.svg`
+  "Монголын тэнгэрээс орчлон ертөнц рүү" (`--logo-lavender-soft`). The bear is `public/assets/logo-bear.svg`
   (traced from the supplied PNG); the wordmark is live text in Golos Text 700. The browser-tab icon
-  is the bear on navy (`assets/logo-mark.svg`). Lavender belongs to the logo only; amber stays the
+  is the bear on navy (`public/assets/logo-mark.svg`). Lavender belongs to the logo only; amber stays the
   site accent. The site address and page titles still say AstroMN.
 - **Headline:** "Одоор хоббигоо эхэл, орчлонг тань!" Only the key word ("хоббигоо") is amber.
 - **Slogan:** "Оддыг ажиглая, мэдлэгээ хуваалцъя!" in amber italic, between thin amber rules (footer).
@@ -35,7 +35,7 @@ icons. Red stays reserved for "live" and delete actions. The Bortle colors are a
 not brand colors.
 
 ## Type
-Two open-licensed (OFL) fonts, self-hosted in `assets/fonts/` (Latin + Cyrillic subsets), so the
+Two open-licensed (OFL) fonts, self-hosted in `public/assets/fonts/` (Latin + Cyrillic subsets), so the
 site makes no requests to outside font services.
 - **Montserrat** (`--font-display`, weights 600–800): wordmark, hero headline, section titles
   and prices. Wide geometric capitals, close to the poster's "АСТРО-МАРТ" letters. It also has the
@@ -67,7 +67,7 @@ site makes no requests to outside font services.
 - The free-photo slideshow starts on a random photo.
 - "Reduce motion": no video (still space photo), still stars.
 - **New Year season (15 Dec – 10 Jan, automatic):** the logo bear wears a Santa hat
-  (`assets/logo-bear-hat.svg`), sparse snowflakes fall over the page and settle in a growing layer on
+  (`public/assets/logo-bear-hat.svg`), sparse snowflakes fall over the page and settle in a growing layer on
   top of the footer. With "reduce motion" no snow falls but the layer is shown. Test outside the
   season with `?season=newyear`; turn it off with `?season=off`.
 

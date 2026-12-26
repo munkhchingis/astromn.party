@@ -1,5 +1,5 @@
-import { getLiveStreams } from './live-streams.mjs';
-import { sourceNewsMedia } from './news-media.mjs';
+import { getLiveStreams } from './lib/live-streams.mjs';
+import { sourceNewsMedia } from './lib/news-media.mjs';
 import { createServer } from 'node:http';
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { createReadStream, readFileSync, statSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
@@ -18,6 +18,7 @@ const sqlite = await import('node:sqlite').catch(() => {
 const { DatabaseSync } = sqlite;
 
 const root = fileURLToPath(new URL('.', import.meta.url));
+const publicDir = resolve(root, 'public'); // everything the browser may download
 const data = resolve(process.env.ASTROMN_DATA_DIR || resolve(root, '.data'));
 mkdirSync(data, { recursive: true });
 const database = new DatabaseSync(resolve(data, 'astromn.sqlite'));
@@ -121,7 +122,6 @@ for (const [table, column, definition] of [
   ['media', 'free_photo', 'INTEGER NOT NULL DEFAULT 0'],
   ['media', 'description', "TEXT NOT NULL DEFAULT ''"],
   ['media', 'preview', 'BLOB'],
-  ['media', 'hero_preview', 'BLOB'],
   ['media', 'youtube_id', 'TEXT'],
   ['media', 'donation_bank', "TEXT NOT NULL DEFAULT ''"],
   ['media', 'donation_holder', "TEXT NOT NULL DEFAULT ''"],
@@ -208,11 +208,6 @@ const advice = new Map([
   }],
 ]);
 const youtubeHosts = new Set(['youtu.be','youtube.com','www.youtube.com','m.youtube.com']);
-const sampleImages = new Map([
-  ['sample-moon', 'assets/moon.png'],
-  ['sample-nebula', 'assets/nebula.png'],
-]);
-const samplePreviews = new Map();
 const adminTextBytes = 8 * 1024 * 1024;
 const maxMediaBytes = 50 * 1024 * 1024;
 const maxImageBytes = 50 * 1024 * 1024;
@@ -553,35 +548,22 @@ async function makeGalleryPreview(bytes, size = 1280) {
   }
 }
 
-// Display copies of gallery photos, made once and kept: 'preview' (1280px) for the gallery,
-// 'hero_preview' (2400px) for the rotating home-page hero. Originals are never changed.
-const previewSizes = {preview:1280, hero_preview:2400};
-
-async function serveGalleryPreview(request, response, id, column = 'preview') {
-  const size = previewSizes[column];
-  let preview;
-  if (sampleImages.has(id)) {
-    const key = id + ':' + column;
-    if (!samplePreviews.has(key)) {
-      samplePreviews.set(key, makeGalleryPreview(readFileSync(resolve(root, sampleImages.get(id))), size));
-    }
-    preview = await samplePreviews.get(key);
-  } else {
-    const findPreview = database.prepare('SELECT ' + column + " AS bytes FROM media WHERE id = ? AND type = 'image' AND hidden = 0 AND youtube_id IS NULL");
-    const row = findPreview.get(id);
-    if (!row) fail(404, 'Зураг олдсонгүй.');
-    preview = row.bytes;
-    if (!preview) {
-      const {contents} = database.prepare('SELECT contents FROM media WHERE id = ?').get(id);
-      const generated = await makeGalleryPreview(Buffer.from(contents), size);
-      database.prepare('UPDATE media SET ' + column + ' = ? WHERE id = ? AND hidden = 0 AND ' + column + ' IS NULL').run(generated, id);
-      preview = findPreview.get(id)?.bytes;
-      if (!preview) fail(404, 'Зураг олдсонгүй.');
-    }
+// Display copy of a gallery photo (1280px WebP), made once and kept. The original is never changed.
+async function serveGalleryPreview(request, response, id) {
+  const findPreview = database.prepare("SELECT preview AS bytes FROM media WHERE id = ? AND type = 'image' AND hidden = 0 AND youtube_id IS NULL");
+  const row = findPreview.get(id);
+  if (!row) fail(404, 'Зураг олдсонгүй.');
+  let preview = row.bytes;
+  if (!preview) {
+    const {contents} = database.prepare('SELECT contents FROM media WHERE id = ?').get(id);
+    const generated = await makeGalleryPreview(Buffer.from(contents));
+    database.prepare('UPDATE media SET preview = ? WHERE id = ? AND hidden = 0 AND preview IS NULL').run(generated, id);
+    preview = findPreview.get(id)?.bytes;
+    if (!preview) fail(404, 'Зураг олдсонгүй.');
   }
   return playable(request, response, 'image/webp', preview.length, (start, end) => {
     response.end(preview.subarray(start, end + 1));
-  }, '"' + (column === 'preview' ? 'p' : 'hp') + '-' + id + '-' + preview.length + '"');
+  }, '"p-' + id + '-' + preview.length + '"');
 }
 
 function getAd(includeHidden = false, slot = 1) {
@@ -635,7 +617,7 @@ function listComments() {
     UNION ALL
     SELECT 'gallery', comment.id, comment.author, comment.body, comment.created,
       COALESCE(photo.title, CASE comment.photo_id
-        WHEN 'sample-moon' THEN 'Сарны гадарга' WHEN 'sample-nebula' THEN 'Мананцар' ELSE comment.photo_id END)
+        WHEN 'sample-moon' THEN 'Сарны гадарга' WHEN 'sample-nebula' THEN 'Мананцар' ELSE comment.photo_id END) -- removed sample photos
     FROM gallery_comments AS comment LEFT JOIN media AS photo ON photo.id = comment.photo_id
     ORDER BY created DESC LIMIT 500
   `).all();
@@ -859,7 +841,7 @@ async function handleRequest(request, response) {
         return json(response, 405, {error:'Галерейд зөвхөн админ нийтэлнэ.'});
       }
       if (path === '/api/orders') return await placeOrder(request, response);
-      const galleryComment = /^\/api\/media\/([0-9a-f-]{36}|sample-[a-z]+)\/comments$/.exec(path);
+      const galleryComment = /^\/api\/media\/([0-9a-f-]{36})\/comments$/.exec(path);
       if (galleryComment) return await addGalleryComment(request, response, galleryComment[1]);
       const comments = /^\/api\/products\/([a-z0-9-]{1,50})\/comments$/.exec(path);
       if (comments) return await addProductComment(request, response, comments[1]);
@@ -932,10 +914,10 @@ async function handleRequest(request, response) {
       return json(response, 200, ['image','video'].flatMap((type) =>
         byType.all(type,type).map((row) => galleryEntry(row, type))));
     }
-    const details = /^\/api\/media\/([0-9a-f-]{36}|sample-[a-z]+)$/.exec(path);
+    const details = /^\/api\/media\/([0-9a-f-]{36})$/.exec(path);
     if (method === 'GET' && details) {
       const id = details[1];
-      const entry = sampleImages.has(id) ? {type:'image'} : database.prepare(`
+      const entry = database.prepare(`
         SELECT id,title,author,type,youtube_id,description, donation_bank AS bank, donation_holder AS holder, donation_account AS account,
           telescope,camera,mount,filters,exposure,location,captured_date AS capturedDate,bortle
         FROM media WHERE id = ? AND hidden = 0
@@ -990,7 +972,7 @@ async function handleRequest(request, response) {
       }
       if (Object.hasOwn(publicFiles, path)) {
         const [name, mime] = publicFiles[path];
-        const file = resolve(root, name);
+        const file = resolve(publicDir, name);
         if (path === '/' || path === '/index.html') {
           response.setHeader('Cache-Control', 'no-store');
           if (method === 'GET') recordVisit(request, response);
@@ -1010,10 +992,9 @@ async function handleRequest(request, response) {
       if (productImage) {
         return await serveProductPhoto(request, response, productImage[1], productImage[2]);
       }
-      const media = /^\/media\/([0-9a-f-]{36}|sample-[a-z]+)$/.exec(path);
+      const media = /^\/media\/([0-9a-f-]{36})$/.exec(path);
       if (media) {
         const id = media[1];
-        if (sampleImages.has(id)) return await serveGalleryPreview(request, response, id);
         const row = database.prepare('SELECT type, mime, length(contents) AS size FROM media WHERE id = ? AND hidden = 0 AND youtube_id IS NULL').get(id);
         if (!row) fail(404, 'Файл олдсонгүй.');
         if (row.type === 'image') return await serveGalleryPreview(request, response, id);
@@ -1455,12 +1436,12 @@ async function addGalleryComment(request, response, photoId) {
   const comment = await readComment(request);
   const result = database.prepare(`
     INSERT INTO gallery_comments (id,photo_id,author,body,created)
-    SELECT ?, ?, ?, ?, ? WHERE ? OR EXISTS (
+    SELECT ?, ?, ?, ?, ? WHERE EXISTS (
       SELECT 1 FROM media WHERE id = ? AND hidden = 0 AND (type = 'image' OR EXISTS (
         SELECT 1 FROM attachments WHERE section = 'gallery' AND owner = media.id AND kind = 'image'
       ))
     )
-  `).run(comment.id, photoId, comment.author, comment.body, comment.created, Number(sampleImages.has(photoId)), photoId);
+  `).run(comment.id, photoId, comment.author, comment.body, comment.created, photoId);
   if (!result.changes) fail(404, 'Зураг олдсонгүй.');
   json(response, 201, comment);
 }

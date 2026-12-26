@@ -3,6 +3,26 @@
 Website for the AstroMN astrophotography center: gallery, telescope shop, observing tips,
 astronomy problems and news. Plain Node.js server with a single SQLite database, no build step.
 
+## Folders
+| Path | What it is |
+|---|---|
+| `server.mjs` | The web server: pages, API, uploads, admin, backups |
+| `lib/` | Server helpers: live streams, news pictures |
+| `public/` | Everything a browser may download: pages, scripts, styles, fonts, logo, intro video. Nothing else is served. |
+| `catalog.json` | Starter shop products, used only when the database is new |
+| `.data/` | **The site's content** (database, passwords, backups). Not in git; never delete it. |
+| `AstroMN.cmd`, `launcher.ps1` | Shop PC launcher window |
+| `install-autostart.ps1` | Shop PC: start at sign-in, restart after crashes |
+| `n8n/` | Optional n8n automation tool (installed separately) |
+| `image/` | Product source photos, not used by the site |
+| `BRAND.md` | Brand and design rules |
+
+## Updating the shop PC
+1. Copy the `.data` folder somewhere safe.
+2. Copy any of your own files that are not in git (for example `chuluut/`) out of the project
+   folder first: a pull deletes files that were removed from git.
+3. `git pull`, then restart the site from `AstroMN.cmd`.
+
 ## Requirements
 - **Node.js 22.13 or newer** (24 recommended). Older versions stop with a clear message.
 - `npm install` once (installs `sharp` for image previews).
