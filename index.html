@@ -4,26 +4,33 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#060a17">
+<link rel="icon" href="/assets/logo-mark.svg" type="image/svg+xml">
 <meta name="description" content="Одон орон сонирхогчдын зураг, видео, ажиглалтын зөвлөгөө, дурангийн дэлгүүр.">
 <title>AstroMN — Одон орон сонирхогчдын сайт</title>
-<link rel="stylesheet" href="style.css?v=17">
-<script src="app.js?v=12" defer></script>
+<link rel="stylesheet" href="style.css?v=26">
+<script src="app.js?v=18" defer></script>
 </head>
 <body>
+<canvas id="sky" aria-hidden="true"></canvas>
 <header class="top"><div class="wrap bar">
-<a class="logo" href="/" aria-label="AstroMN — нүүр хуудас"><span class="logo-word">Astro<span>MN</span></span><span class="logo-tagline">Ододтой ойрхон</span></a>
+<a class="logo" href="/" aria-label="АСТРО-МАРТ — нүүр хуудас"><img class="logo-bear" src="/assets/logo-bear.svg" width="876" height="601" alt=""><span class="logo-text" aria-hidden="true"><span class="logo-word">АСТРО-<span>МАРТ</span></span><span class="logo-tagline">Монголын тэнгэрээс орчлон ертөнц рүү</span></span></a>
 <nav aria-label="Үндсэн цэс"><a href="#photos">Зураг</a><a href="#videos">Видео</a><a href="#shop">Дурангийн дэлгүүр</a><a href="#learn">Мэдлэг</a><a href="#problems">Одон орны бодлого</a><a href="#news">Мэдээ</a></nav>
 </div></header>
 <main>
 <section class="hero" aria-labelledby="hero-title">
-<video id="hero-video" src="/hero-video" autoplay muted loop playsinline aria-hidden="true"></video>
+<video id="hero-video" muted loop playsinline preload="none" aria-hidden="true"></video>
 <div class="shade"></div>
 <div class="wrap hero-content">
 <h1 id="hero-title">Одоор <em>хоббигоо</em> эхэл, орчлонг тань!</h1>
 <p class="intro">Авсан зураг, бичлэгээ хуваалцаж, тэнгэр ажиглах зөвлөгөө уншаарай.</p>
 <div class="actions"><a class="button primary" href="#photos">Галерей үзэх</a></div>
+<dl class="sky-readout" aria-label="Өнөө шөнийн тэнгэр, Улаанбаатар">
+  <div><dt>Байршил</dt><dd>47°55′ N · 106°55′ E</dd></div>
+  <div><dt>Улаанбаатарын цаг</dt><dd id="sky-time">—</dd></div>
+  <div><dt>Сар</dt><dd id="sky-moon">—</dd></div>
+  <div><dt>Харанхуй тэнгэр</dt><dd id="sky-dark">—</dd></div>
+</dl>
 </div>
-<div class="wrap hero-footer"><button id="play" class="outline" aria-label="Арын видеог тоглуулах">▶</button></div>
 </section>
 <div class="home-content">
   <div class="home-primary">
@@ -135,7 +142,7 @@
 </main>
 <footer class="site-footer">
   <div class="wrap footer-main">
-    <a class="logo" href="/"><span class="logo-word">Astro<span>MN</span></span><span class="logo-tagline">Ододтой ойрхон</span></a>
+    <a class="logo" href="/" aria-label="АСТРО-МАРТ — нүүр хуудас"><img class="logo-bear" src="/assets/logo-bear.svg" width="876" height="601" alt=""><span class="logo-text" aria-hidden="true"><span class="logo-word">АСТРО-<span>МАРТ</span></span><span class="logo-tagline">Монголын тэнгэрээс орчлон ертөнц рүү</span></span></a>
     <ul class="footer-contacts">
       <li>
         <div><strong>Хаяг</strong><span>Улаанбаатар хот, Монгол улс</span></div>

@@ -121,6 +121,7 @@ for (const [table, column, definition] of [
   ['media', 'free_photo', 'INTEGER NOT NULL DEFAULT 0'],
   ['media', 'description', "TEXT NOT NULL DEFAULT ''"],
   ['media', 'preview', 'BLOB'],
+  ['media', 'hero_preview', 'BLOB'],
   ['media', 'youtube_id', 'TEXT'],
   ['media', 'donation_bank', "TEXT NOT NULL DEFAULT ''"],
   ['media', 'donation_holder', "TEXT NOT NULL DEFAULT ''"],
@@ -468,6 +469,8 @@ const publicFiles = {
   '/style.css':['style.css','text/css; charset=utf-8'],
   '/app.js':['app.js','text/javascript; charset=utf-8'],
   '/assets/quiet-space.jpg':['assets/quiet-space.jpg','image/jpeg'],
+  '/assets/logo-mark.svg':['assets/logo-mark.svg','image/svg+xml'],
+  '/assets/logo-bear.svg':['assets/logo-bear.svg','image/svg+xml'],
   '/admin-login':['admin.html','text/html; charset=utf-8'],
   '/admin.js':['admin.js','text/javascript; charset=utf-8'],
   '/video.mp4':['video.mp4','video/mp4'],
@@ -475,10 +478,10 @@ const publicFiles = {
   '/hero-video/bundled':['video.mp4','video/mp4'],
 };
 // Self-hosted brand fonts (OFL): Montserrat (display) and Golos Text (body), Latin + Cyrillic subsets.
-for (const family of ['montserrat', 'golostext']) {
+for (const family of ['montserrat', 'golostext', 'ibmplexmono']) {
   for (const subset of ['latin', 'latin-ext', 'cyrillic', 'cyrillic-ext']) {
     const name = 'assets/fonts/' + family + '-' + subset + '.woff2';
-    if (family === 'golostext' && subset === 'latin-ext') continue; // Golos Text: no ₮, latin-ext not needed
+    if (family !== 'montserrat' && subset === 'latin-ext') continue; // Golos Text: no ₮, latin-ext not needed
     publicFiles['/' + name] = [name, 'font/woff2'];
   }
 }
@@ -549,30 +552,35 @@ async function makeGalleryPreview(bytes, size = 1280) {
   }
 }
 
-async function serveGalleryPreview(request, response, id) {
+// Display copies of gallery photos, made once and kept: 'preview' (1280px) for the gallery,
+// 'hero_preview' (2400px) for the rotating home-page hero. Originals are never changed.
+const previewSizes = {preview:1280, hero_preview:2400};
+
+async function serveGalleryPreview(request, response, id, column = 'preview') {
+  const size = previewSizes[column];
   let preview;
   if (sampleImages.has(id)) {
-    if (!samplePreviews.has(id)) {
-      samplePreviews.set(id, makeGalleryPreview(readFileSync(resolve(root, sampleImages.get(id)))));
+    const key = id + ':' + column;
+    if (!samplePreviews.has(key)) {
+      samplePreviews.set(key, makeGalleryPreview(readFileSync(resolve(root, sampleImages.get(id))), size));
     }
-    preview = await samplePreviews.get(id);
+    preview = await samplePreviews.get(key);
   } else {
-    const findPreview = database.prepare("SELECT preview FROM media WHERE id = ? AND type = 'image' AND hidden = 0");
+    const findPreview = database.prepare('SELECT ' + column + " AS bytes FROM media WHERE id = ? AND type = 'image' AND hidden = 0 AND youtube_id IS NULL");
     const row = findPreview.get(id);
     if (!row) fail(404, 'Зураг олдсонгүй.');
-    preview = row.preview;
+    preview = row.bytes;
     if (!preview) {
       const {contents} = database.prepare('SELECT contents FROM media WHERE id = ?').get(id);
-      const generated = await makeGalleryPreview(Buffer.from(contents));
-      database.prepare('UPDATE media SET preview = ? WHERE id = ? AND hidden = 0 AND preview IS NULL').run(generated, id);
-      preview = findPreview.get(id)?.preview;
+      const generated = await makeGalleryPreview(Buffer.from(contents), size);
+      database.prepare('UPDATE media SET ' + column + ' = ? WHERE id = ? AND hidden = 0 AND ' + column + ' IS NULL').run(generated, id);
+      preview = findPreview.get(id)?.bytes;
       if (!preview) fail(404, 'Зураг олдсонгүй.');
     }
   }
-  response.setHeader('Cache-Control', 'no-store');
   return playable(request, response, 'image/webp', preview.length, (start, end) => {
     response.end(preview.subarray(start, end + 1));
-  }, '"p-' + id + '-' + preview.length + '"');
+  }, '"' + (column === 'preview' ? 'p' : 'hp') + '-' + id + '-' + preview.length + '"');
 }
 
 function getAd(includeHidden = false, slot = 1) {

@@ -1,14 +1,17 @@
 # АСТРО-МАРТ / AstroMN brand style
 
-Taken from the АСТРО-МАРТ shop poster. The website (AstroMN) and printed material share one look:
+Taken from the АСТРО-МАРТ shop poster, set as an **observatory logbook**. The website (AstroMN) and printed material share one look:
 a deep night sky, clean white type and one warm amber accent. Design tokens live at the top of
 `style.css`; use the token names and avoid raw hex values.
 
 ## Names
 - **АСТРО-МАРТ** is the shop and the company. It appears in the © line, on print and on social media.
-- **AstroMN** is the website. The logo is a lockup: the uppercase wordmark "ASTRO" (white) +
-  "MN" (amber) in Montserrat, with the tagline "Ододтой ойрхон" underneath in small, widely
-  spaced capitals. It appears in the header and the footer.
+- **Logo** (supplied by the shop): a white bear carrying the Big Dipper in deep purple (Ursa Major),
+  then the wordmark "АСТРО-" (white) + "МАРТ" (lavender `--logo-lavender` #b9a9f9) and the tagline
+  "Монголын тэнгэрээс орчлон ертөнц рүү" (`--logo-lavender-soft`). The bear is `assets/logo-bear.svg`
+  (traced from the supplied PNG); the wordmark is live text in Golos Text 700. The browser-tab icon
+  is the bear on navy (`assets/logo-mark.svg`). Lavender belongs to the logo only; amber stays the
+  site accent. The site address and page titles still say AstroMN.
 - **Headline:** "Одоор хоббигоо эхэл, орчлонг тань!" Only the key word ("хоббигоо") is amber.
 - **Slogan:** "Оддыг ажиглая, мэдлэгээ хуваалцъя!" in amber italic, between thin amber rules (footer).
 
@@ -42,13 +45,34 @@ site makes no requests to outside font services.
 - **Hero headline:** Montserrat 700, uppercase, `clamp(26px, 3.6vw, 48px)`.
 - **Section titles:** Montserrat 600, uppercase.
 - **Tagline:** 9.5–13px, uppercase, letter spacing `.42em` (`--tracking-tagline`).
+- **IBM Plex Mono** (`--font-mono`, 500): logbook readings only: section numbers, coordinates,
+  time, Moon phase, dates, locations and Bortle tags. Never for body text.
 - **Body:** 16px / 1.55. Card titles and buttons use normal case, weight 700.
 - Any new font must include Ө, ө, Ү, ү (U+04E8/9, U+04AE/F). Unbounded, Jost and Dela Gothic
   One were tested and lack them.
 
+## Identity: the observatory logbook
+- **Sections are logbook entries:** a full-width hairline rule, then a catalogue number in amber
+  mono ("01", "02" …) before the uppercase title.
+- **Tonight's sky readout** under the hero: Ulaanbaatar coordinates (47°55′ N · 106°55′ E), local
+  time, Moon illumination and phase, and days to the next dark (new-Moon) sky. These are
+  calculated in the browser from the mean lunar month, are accurate to about a day, and are
+  shown with "≈". Never put made-up figures here.
+- **The gallery leads:** the newest piece spans two columns. Captions read like observation
+  notes: title, author, then location · Bortle in mono.
+
+## Motion
+- Homepage background: the admin's hero videos, always starting with the one marked "plays first". It does not change between visits.
+- Behind the page: a sparse star field that twinkles and turns once every 90 minutes. Paused when the tab is hidden.
+- The free-photo slideshow starts on a random photo.
+- "Reduce motion": no video (still space photo), still stars.
+
 ## Shapes and components
-- **Radius:** 12px (`--radius`) for cards, panels and the ad area; 9px for buttons.
-- **Cards:** `--panel` with a 1px `--line` border; the border turns amber (`--accent-line`) on hover.
+- **Radius:** square. `--radius: 0` for cards and panels, `--radius-sm: 2px` for controls. The
+  only round shape is the Bortle color dot, because its color carries data.
+- **Side columns:** no boxes, just a 2px amber tab rule on top.
+- **Cards:** shop items keep a 1px `--line` box; the border turns amber (`--accent-line`) on
+  hover. Gallery items have no box at all: image, then caption.
 - **Buttons:** the primary button is amber with `--accent-ink` text; outline buttons are dark with
   a `--line-strong` border.
 - **Hero:** left-aligned. Headline, one sentence and one primary action. No eyebrow above it.

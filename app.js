@@ -6,7 +6,6 @@ const modalClose = modal.querySelector('.close');
 const nativeDialog = typeof modal.showModal === 'function';
 let modalTrigger;
 const video = byId('hero-video');
-const play = byId('play');
 const galleries = {image:byId('photos'), video:byId('videos')};
 const currency = new Intl.NumberFormat('mn-MN');
 const money = (price) => currency.format(price) + ' ₮';
@@ -80,31 +79,49 @@ async function api(url, options) {
   return result;
 }
 
-function syncPlay() {
-  if (video.paused) video.classList.remove('is-playing');
-  play.textContent = video.paused ? '▶' : 'Ⅱ';
-  play.setAttribute('aria-label', video.paused ? 'Арын видеог тоглуулах' : 'Арын видеог түр зогсоох');
-}
-video.addEventListener('play', syncPlay);
-video.addEventListener('pause', syncPlay);
-video.addEventListener('playing', () => video.classList.add('is-playing'));
-video.addEventListener('error', () => {
-  video.classList.remove('is-playing');
-  syncPlay();
-});
-play.onclick = () => video.paused ? video.play().catch(syncPlay) : video.pause();
-syncPlay();
-if (!video.paused && video.readyState >= 3) video.classList.add('is-playing');
-api('/api/hero-videos').then((clips) => {
-  if (clips.length < 2) return;
-  let current = 0;
-  video.loop = false;
-  video.addEventListener('ended', () => {
-    current = (current + 1) % clips.length;
-    video.src = clips[current].src;
-    video.play().catch(syncPlay);
+// Hero: the admin's hero videos play in the background, always starting with the one marked
+// "plays first", then one after another. No controls. With "reduce motion" the video is never
+// downloaded and the still space photo (CSS background) shows instead.
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+const mediaRequest = api('/api/media'); // shared with the gallery below
+let heroClips = [];
+let heroClip = 0;
+let heroMode = 'none';
+
+function playHero() {
+  if (heroMode !== 'video' || reducedMotion.matches || document.hidden) return;
+  if (!video.getAttribute('src')) video.src = heroClips[heroClip].src;
+  video.play().catch(() => {
+    // Autoplay blocked (e.g. battery saver): start on the visitor's first tap or key press.
+    document.addEventListener('pointerdown', playHero, {once:true});
+    document.addEventListener('keydown', playHero, {once:true});
   });
-}).catch(() => {});
+}
+
+function stopHero() {
+  video.pause();
+  video.classList.remove('is-playing');
+  video.removeAttribute('src');
+  video.load();
+}
+
+video.addEventListener('playing', () => video.classList.add('is-playing'));
+video.addEventListener('error', () => video.classList.remove('is-playing'));
+video.addEventListener('ended', () => {
+  heroClip = (heroClip + 1) % heroClips.length;
+  video.src = heroClips[heroClip].src;
+  playHero();
+});
+document.addEventListener('visibilitychange', playHero);
+reducedMotion.addEventListener('change', () => reducedMotion.matches ? stopHero() : playHero());
+
+api('/api/hero-videos').catch(() => [{src:'/hero-video'}]).then((clips) => {
+  if (!clips.length) return;
+  heroMode = 'video';
+  heroClips = clips;
+  video.loop = clips.length < 2;
+  playHero();
+});
 
 function clearModal() {
   modalBody.querySelectorAll('audio, video').forEach((player) => player.pause());
@@ -505,14 +522,14 @@ function renderFreePhotos() {
     freePhotosPlaying = !freePhotosPlaying;
     updatePlayback();
   };
-  showPhoto(0);
+  showPhoto(Math.floor(Math.random() * photos.length)); // a different first photo each visit
   updatePlayback();
 }
 
 async function refreshGallery() {
   let message = '';
   try {
-    media = await api('/api/media');
+    media = await mediaRequest;
   } catch {
     message = 'Галерейг ачаалж чадсангүй. Хуудсаа дахин ачаалж үзнэ үү.';
   }
@@ -1133,3 +1150,115 @@ if (livePanel) {
   setInterval(() => { if (!document.hidden) refreshLive(); }, 90_000);
 }
 
+
+// ---- Tonight's sky readout (hero) -------------------------------------------------------
+// Moon phase from the mean synodic month counted from the new moon of 2000-01-06 18:14 UTC.
+// Accurate to within about a day: enough to plan a dark-sky night, so values are labelled "≈".
+const synodicMonth = 29.530588853;
+const referenceNewMoon = Date.UTC(2000, 0, 6, 18, 14);
+const ubClock = new Intl.DateTimeFormat('mn-MN', {hour:'2-digit', minute:'2-digit', hour12:false, timeZone:'Asia/Ulaanbaatar'});
+
+function moonNow(date = new Date()) {
+  const age = (((date - referenceNewMoon) / 86400000) % synodicMonth + synodicMonth) % synodicMonth;
+  const lit = Math.round((1 - Math.cos(2 * Math.PI * age / synodicMonth)) / 2 * 100);
+  const waxing = age < synodicMonth / 2;
+  let name;
+  if (age < 1.85 || age >= 27.68) name = 'Шинэ сар';
+  else if (age < 7.38) name = 'Өсөж буй хавирган сар';
+  else if (age < 9.23) name = 'Тал сар';
+  else if (age < 14.77) name = 'Өсөж буй сар';
+  else if (age < 16.61) name = 'Тэргэл сар';
+  else if (age < 22.15) name = 'Буурч буй сар';
+  else if (age < 23.99) name = 'Тал сар';
+  else name = 'Буурч буй хавирган сар';
+  return {age, lit, waxing, name, toNew:synodicMonth - age};
+}
+
+function renderSky() {
+  const time = byId('sky-time');
+  if (!time) return;
+  time.textContent = ubClock.format(new Date());
+  const moon = moonNow();
+  byId('sky-moon').textContent = '≈' + moon.lit + '% · ' + moon.name;
+  const dark = moon.age < 3 || moon.toNew < 3;
+  byId('sky-dark').textContent = dark
+    ? 'Одоо · сар бага, зураг авахад тохиромжтой'
+    : 'Шинэ сар ≈' + Math.ceil(moon.toNew) + ' хоногийн дараа';
+}
+renderSky();
+setInterval(() => { if (!document.hidden) renderSky(); }, 30_000);
+
+// ---- Background sky ----------------------------------------------------------------------
+// Sparse stars behind the page that twinkle softly and turn slowly around an off-screen
+// celestial pole (one turn per 90 minutes), like the real sky. Still with "reduce motion";
+// paused while the tab is hidden; about 30 frames per second.
+(() => {
+  const canvas = byId('sky');
+  if (!canvas?.getContext) return;
+  const context = canvas.getContext('2d');
+  const turnPerMs = 2 * Math.PI / (90 * 60 * 1000);
+  let stars = [], width, height, pole, arcStart, arcSpan, frame, lastDraw = 0;
+
+  function build() {
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    width = window.innerWidth;
+    height = window.innerHeight;
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    pole = {x:-0.25 * width, y:-0.7 * height};
+    const corners = [[0, 0], [width, 0], [0, height], [width, height]]
+      .map(([x, y]) => ({r:Math.hypot(x - pole.x, y - pole.y), a:Math.atan2(y - pole.y, x - pole.x)}));
+    const rMin = Math.min(...corners.map((c) => c.r)), rMax = Math.max(...corners.map((c) => c.r));
+    arcStart = Math.min(...corners.map((c) => c.a)) - 0.05;
+    arcSpan = Math.max(...corners.map((c) => c.a)) + 0.05 - arcStart;
+    const count = Math.min(240, Math.round(width * height / 6500));
+    stars = Array.from({length:count}, () => ({
+      r:Math.sqrt(Math.random() * (rMax * rMax - rMin * rMin) + rMin * rMin),
+      a:arcStart + Math.random() * arcSpan,
+      size:Math.random() < 0.07 ? 1.6 : 0.6 + Math.random() * 0.7,
+      base:0.16 + Math.random() * 0.42,
+      speed:0.3 + Math.random() * 0.9,
+      phase:Math.random() * Math.PI * 2,
+      warm:Math.random() < 0.14,
+    }));
+  }
+
+  function draw(time) {
+    context.clearRect(0, 0, width, height);
+    for (const star of stars) {
+      const angle = arcStart + (((star.a - arcStart + time * turnPerMs) % arcSpan) + arcSpan) % arcSpan;
+      const x = pole.x + star.r * Math.cos(angle);
+      const y = pole.y + star.r * Math.sin(angle);
+      if (x < -2 || y < -2 || x > width + 2 || y > height + 2) continue;
+      const alpha = star.base * (0.7 + 0.3 * Math.sin(time / 1000 * star.speed + star.phase));
+      context.fillStyle = (star.warm ? 'rgba(255,214,160,' : 'rgba(214,226,255,') + alpha.toFixed(3) + ')';
+      if (star.size > 1.2) {
+        context.beginPath();
+        context.arc(x, y, star.size / 2, 0, Math.PI * 2);
+        context.fill();
+      } else context.fillRect(x, y, star.size, star.size);
+    }
+  }
+
+  function loop(time) {
+    frame = requestAnimationFrame(loop);
+    if (time - lastDraw >= 33) { lastDraw = time; draw(time); }
+  }
+
+  function start() {
+    cancelAnimationFrame(frame);
+    if (reducedMotion.matches) draw(0);
+    else if (!document.hidden) frame = requestAnimationFrame(loop);
+  }
+
+  build();
+  start();
+  let resizeTimer;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => { build(); start(); }, 150);
+  });
+  document.addEventListener('visibilitychange', start);
+  reducedMotion.addEventListener('change', start);
+})();
