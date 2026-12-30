@@ -198,10 +198,8 @@
   background: var(--bg);
 }
 .free-photo img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
-.iss-live-subtitle {
-  margin-bottom: 10px;
-  font-size: .875rem;
-}
+.live-stream-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; margin: 0 0 10px; }
+.live-stream-bar .live-stream-tabs, .live-stream-bar .live-stream-status { margin: 0; }
 .iss-live-frame {
   margin-bottom: 10px;
   border: 1px solid var(--line);
@@ -212,15 +210,17 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
   font-size: .875rem;
 }
+.iss-live-actions:not(:has(> :not([hidden]))) { display: none; }
 .iss-live-actions button { padding: 4px 10px; font-size: .8rem; }
-.iss-live-actions a:hover { color: var(--accent); text-decoration: underline; }
+/* Links in the side panels read as links at rest, not only on hover */
+.iss-live-actions a, #free-photos-panel > a { text-decoration: underline; text-decoration-color: var(--accent-line); text-underline-offset: 3px; }
+.iss-live-actions a:hover, #free-photos-panel > a:hover { color: var(--accent); text-decoration-color: currentColor; }
 /* Below 1280px the side panels stack under the main content (source order:
-   main, news, free photo + live). From 768px the two extras sit side by side. */
-@media (min-width: 768px) and (max-width: 1279px) {
+   main, news, free photo + live). Above the phone tab bar (761px+) the two extras sit side by side. */
+@media (min-width: 761px) and (max-width: 1279px) {
   .side-rail {
     width: min(1200px, calc(100% - 72px));
     margin: 0 auto 32px;
@@ -251,8 +251,8 @@
     width: 100%;
     margin: 28px 0 24px;
     position: sticky;
-    top: 16px;
-    max-height: calc(100vh - 32px);
+    top: calc(var(--header-height, 0px) + 16px);
+    max-height: calc(100vh - var(--header-height, 0px) - 32px);
     overflow-y: auto;
   }
   .side-rail .side-panel { width: 100%; margin: 0; }
@@ -362,10 +362,11 @@
 @media (min-width: 520px) { .product-track { --shop-columns: 2; } }
 @media (min-width: 760px) { .product-track { --shop-columns: 3; } }
 @media (min-width: 940px) { .product-track { --shop-columns: 4; } }
-.product-photo-list { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; margin: 12px 0 0; list-style: none; }
-#modal-body .product-photo-list img { margin: 0; border-radius: var(--radius-sm); }
-.product-info { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
-.product-info h3 { margin-bottom: 9px; }
+/* 1280–1439px: the side columns leave the shop a narrow centre column, so three cards, not four */
+@media (min-width: 1280px) and (max-width: 1439px) { .product-track { --shop-columns: 3; } }
+.product-photo-list { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; margin: 10px 0 0; list-style: none; }
+#modal-body .product-photo-list img { margin: 0; border-radius: 0; }
+
 .product-info-heading {
   position: sticky;
   top: calc(0px - var(--modal-padding));
@@ -407,25 +408,102 @@
 .reading-controls button:last-child { color: var(--logo-lavender); font-size: 1.125rem; }
 .reading-controls button:disabled { cursor: default; opacity: .45; }
 .reading-controls button:enabled:active { background: #35304f; }
-.product-summary, .product-details .total, .advice-detail .preserve-lines {
+/* Reading size (app.js readingControls): the spec table, key figures and folds follow the A-/A+ setting */
+.product-summary, .spec-table, .product-fold > :not(summary), .product-details .total, .advice-detail .preserve-lines {
   font-size: var(--reading-size, 1rem);
   overflow-wrap: anywhere;
 }
-.product-price { display: block; margin-bottom: 8px; color: #dacfff; font-size: 1.25em; }
-.product-info form { margin: 10px 0 12px; }
-.product-info form .total { margin: 0; }
-.product-info form [role=status]:empty { display: none; }
+
+/* Telescope popup: photo | price, key figures, order button; then the spec table and folds. */
+#modal.is-wide { width: min(940px, calc(100% - 32px)); }
+.product-top { display: grid; gap: 18px; }
+@media (min-width: 720px) {
+  .product-top { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 28px; align-items: start; }
+}
+.product-gallery { min-width: 0; }
+#modal-body .product-gallery .product-active-photo {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+  background: var(--bg-deep);
+  border: 1px solid var(--line);
+  border-radius: 0;
+}
+.product-gallery > .product-placeholder { display: block; width: 100%; height: 200px; padding: 56px; background: var(--bg-deep); }
+.product-summary { display: grid; align-content: start; justify-items: start; gap: 14px; }
+.product-summary .product-price { color: var(--accent); font-size: clamp(1.65rem, 3.2vw, 2.1rem); line-height: 1.05; }
+.product-tag {
+  justify-self: start;
+  padding: 2px 7px;
+  color: var(--accent);
+  border: 1px solid var(--accent-line);
+  font: 500 .72rem/1.5 var(--font-mono);
+  letter-spacing: var(--tracking-caps);
+  text-transform: uppercase;
+}
+.product-label .product-tag { margin-top: 3px; }
+.product-model { margin: -6px 0 0; color: var(--muted); }
+.product-facts { width: 100%; margin: 0; border-top: 1px solid var(--line); }
+.product-facts dt, .spec-table dt { color: var(--muted); font: 500 .74em/1.4 var(--font-mono); letter-spacing: var(--tracking-caps); text-transform: uppercase; }
+.product-facts dt { padding-top: 9px; }
+.product-facts dd { margin: 2px 0 0; padding-bottom: 9px; border-bottom: 1px solid var(--line); font-weight: 600; }
+.product-summary > .button { width: 100%; justify-content: center; }
+.product-specs { margin: 28px 0 22px; }
+.spec-table { display: grid; margin: 0; border-top: 1px solid var(--line); }
+.spec-table dt, .spec-table dd { padding: 9px 0; border-bottom: 1px solid var(--line); }
+.spec-table dd { display: grid; gap: 3px; margin: 0; overflow-wrap: anywhere; }
+@media (min-width: 600px) {
+  .spec-table { grid-template-columns: minmax(140px, 34%) minmax(0, 1fr); }
+  .spec-table dt { padding-right: 18px; }
+}
+@media (max-width: 599px) {
+  .spec-table dt { padding-bottom: 0; border-bottom: 0; }
+  .spec-table dd { padding-top: 3px; }
+}
+.product-fold { border-top: 1px solid var(--line); }
+.product-fold:last-child { border-bottom: 1px solid var(--line); }
+.product-fold > summary {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 0;
+  font-weight: 650;
+  list-style: none;
+  cursor: pointer;
+}
+.product-fold > summary::-webkit-details-marker { display: none; }
+.product-fold > summary::after { content: "+"; color: var(--accent); font-family: var(--font-mono); }
+.product-fold[open] > summary::after { content: "\2212"; }
+.product-fold > summary:hover { color: var(--accent); }
+.product-fold > :not(summary) { padding-bottom: 18px; }
+.product-fold form { margin: 0; }
+.product-fold form .total { margin: 0; }
+.product-fold form [role=status]:empty { display: none; }
+.product-order { scroll-margin-top: 8px; }
 
 #modal:not([open]) { display: none; }
 #modal-title { overflow-wrap: anywhere; }
 #modal {
   --modal-padding: 28px;
+  padding: var(--modal-padding); /* the sticky spec heading offsets by the same amount */
   max-height: 90vh;
   max-height: 90dvh;
   overflow: auto;
   overscroll-behavior: contain;
 }
 #modal .close { z-index: 1; }
+/* The × stays in reach while a long popup scrolls: sticky 12px from the corner, taking no space
+   (34px tall; the margins add up to -34px). It sits above the sticky spec heading, whose right
+   padding keeps the A−/A+ control clear of it. */
+#modal .close {
+  position: sticky;
+  top: calc(12px - var(--modal-padding));
+  right: auto; /* .close's right:12px would become a sticky limit 12px inside the padding */
+  display: block;
+  margin: calc(12px - var(--modal-padding)) calc(12px - var(--modal-padding)) calc(var(--modal-padding) - 46px) auto;
+}
+#modal .product-info-heading { padding-right: calc(52px - var(--modal-padding)); }
 #modal-backdrop { position: fixed; inset: 0; z-index: 100; background: #02040ad9; }
 #modal.modal-fallback {
   position: fixed;
@@ -437,8 +515,10 @@
   -webkit-overflow-scrolling: touch;
 }
 @media (max-width: 520px) {
-  #modal { --modal-padding: 18px; width: calc(100% - 24px); max-width: calc(100% - 24px); }
+  #modal, #modal.is-wide { --modal-padding: 18px; width: calc(100% - 24px); max-width: calc(100% - 24px); }
   #modal .product-active-photo { max-height: 40vh; }
+  #modal .product-photo-list { gap: 6px; }
+  #modal .product-photo-list .product-thumb { width: 60px; height: 45px; } /* four in one row on a phone */
 }
 @media (max-width: 520px) and (max-height: 620px) {
   #modal .product-active-photo { max-height: 33vh; }
@@ -510,17 +590,10 @@
 .news-panel .slide-controls button { padding-inline: 7px; font-size: .875rem; }
 .slide-viewport { overflow-wrap: anywhere; }
 .slide-viewport > a { margin-top: 12px; }
-#modal-body .product-active-photo { margin-bottom: 0; border-radius: var(--radius-sm); }
-.product-photo-list button { padding: 2px; }
+#modal-body .product-active-photo { margin-bottom: 0; }
+.product-photo-list button { padding: 2px; border-radius: 0; }
 .product-photo-list button[aria-pressed=true] { border-color: var(--accent); }
-.product-photo-list .product-thumb { width: 72px; height: 52px; }
-
-.product-video summary {
-  cursor: pointer;
-  color: var(--accent);
-  font-weight: 650;
-}
-.product-video[open] summary { margin-bottom: 12px; }
+.product-photo-list .product-thumb { width: 72px; height: 54px; object-fit: contain; background: var(--bg-deep); }
 .comment-list { list-style: none; margin: 0; padding: 0; }
 .comment-entry { padding: 12px 0; border-bottom: 1px solid var(--line); }
 .comment-byline {
@@ -653,7 +726,7 @@
 .problem-card .card-body { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .problem-card .card-body p { margin-top: 0; }
 .problem-card .card-body button { margin-top: auto; }
-.problem-level {
+.problem-level, .challenge-tool {
   display: inline-block;
   padding: 2px 9px;
   border-radius: var(--radius-sm);
@@ -732,8 +805,9 @@
 .live-stream-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
 .live-stream-tabs button { padding: 5px 10px; }
 .live-stream-tabs [aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
-.live-stream-status { font-size: .85rem; margin: 0 0 8px; }
-.live-stream-status.is-live { color: #ff8f8f; font-weight: 650; }
+.live-stream-status { font: 500 12px/1.4 var(--font-mono); letter-spacing: .04em; margin: 0 0 8px; }
+.live-stream-status.is-live { color: #ff8f8f; text-transform: uppercase; letter-spacing: .1em; }
+.live-stream-status:empty { display: none; }
 #live-stream-panel [hidden] { display: none; }
 
 /* Shop card price and empty-photo mark */
@@ -768,6 +842,12 @@ h1, h2, h3 { letter-spacing: -.01em; }
 .logo .logo-tagline { font-family: var(--font-body); font-size: 11.5px; font-weight: 400; line-height: 1.2; letter-spacing: 0; text-transform: none; color: var(--logo-lavender-soft); }
 @media (max-width: 420px) { .logo .logo-bear { --bear-h: 34px; } .logo .logo-word { font-size: 20px; } .logo .logo-tagline { font-size: 10.5px; } }
 .top { border-bottom-color: var(--line); }
+/* The header stays at the top while the page scrolls. app.js keeps --header-height equal to its
+   real height (the menu wraps onto more lines on narrow screens), so menu jumps and the sticky
+   side columns stop below it instead of under it. */
+.top { position: sticky; top: 0; z-index: 60; }
+.admin-shell .top { position: static; } /* the admin menu has its own sticky column */
+html { scroll-padding-top: calc(var(--header-height, 72px) + 8px); }
 .bar nav a { font-size: 14px; font-weight: 500; letter-spacing: .02em; }
 .bar nav a:hover { color: var(--accent); }
 
@@ -817,6 +897,35 @@ h1, h2, h3 { letter-spacing: -.01em; }
 @media (min-width: 760px) {
   #articles .card { grid-template-columns: minmax(170px, .8fr) minmax(0, 1.6fr) auto; column-gap: 28px; align-items: baseline; }
   #articles .card button { margin: 0; }
+}
+/* With a diagram: small drawing | title + summary | action */
+#articles .card.has-figure .tip-thumb { max-width: 220px; }
+#articles .card.has-figure .tip-text h3 { margin: 0 0 6px; }
+@media (min-width: 760px) {
+  #articles .card.has-figure { grid-template-columns: 150px minmax(0, 1fr) auto; align-items: center; }
+  #articles .card.has-figure .tip-thumb { max-width: none; }
+}
+
+/* Observing challenges: logbook rows (instrument · when | title + text | tick), like the tips list */
+.challenge-group { margin-top: 26px; }
+.challenge-group-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; }
+.challenge-group-head h3 { margin: 0; font-size: 17px; font-weight: 700; }
+.challenge-reading { margin: 0; font: 500 12px/1.4 var(--font-mono); color: var(--muted); letter-spacing: .02em; font-variant-numeric: tabular-nums; }
+.challenge-month-nav { display: flex; gap: 8px; margin-left: auto; }
+.challenge-month-nav button { padding: 7px 10px; }
+.challenge-list { margin-top: 12px; }
+.challenge { display: grid; gap: 8px; padding: 18px 0; border-top: 1px solid var(--line); }
+.challenge:last-child { border-bottom: 1px solid var(--line); }
+.challenge-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.challenge-when { font: 500 12px/1.4 var(--font-mono); color: var(--muted); }
+.challenge-body h4 { margin: 0 0 4px; font-size: 17px; font-weight: 700; }
+.challenge-body p { margin: 0; color: var(--text-soft); }
+.challenge-check { display: inline-flex; align-items: center; gap: 8px; justify-self: start; min-height: 44px; font-weight: 700; cursor: pointer; }
+.challenge-check input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.challenge.is-done h4 { color: var(--muted); }
+@media (min-width: 760px) {
+  .challenge { grid-template-columns: minmax(170px, .8fr) minmax(0, 1.8fr) auto; column-gap: 28px; align-items: baseline; }
+  .challenge-meta { flex-direction: column; align-items: flex-start; }
 }
 
 /* ===== Observatory logbook layer — the site's own identity. See BRAND.md ===== */
@@ -873,13 +982,13 @@ h1, h2, h3 { letter-spacing: -.01em; }
 .product-cover { border-radius: 0; }
 
 /* Tags read like instrument labels */
-.problem-level, .bortle-badge { border-radius: var(--radius-sm); font-family: var(--font-mono); font-weight: 500; letter-spacing: .04em; }
+.problem-level, .challenge-tool, .bortle-badge { border-radius: var(--radius-sm); font-family: var(--font-mono); font-weight: 500; letter-spacing: .04em; }
 .news-row time, .comment-byline time, .slide-controls span { font-family: var(--font-mono); font-size: 12px; }
 
 /* ===== Motion: background sky ===== */
 #sky { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; }
 
-/* ===== New Year season: falling snow + snow on the footer (app.js, 15 Dec – 10 Jan) ===== */
+/* ===== New Year season: falling snow + snow on the footer (app.js, 15 Dec – 15 Jan) ===== */
 .season-newyear .site-footer { position: relative; }
 .snow-pile { position: absolute; left: 0; top: -40px; width: 100%; height: 40px; pointer-events: none; }
 .snow-fall { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 90; pointer-events: none; }
@@ -1196,3 +1305,56 @@ label:has(> .file-pick-input), .audio-recorder label { position: relative; }
 #admin-problems .admin-item { grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere; }
 #open-problem-queue { margin:8px 0; }
 
+
+/* ===== Observing-tip diagrams (app.js tipDiagrams): annotated line drawings, logbook style =====
+   Only these classes colour a diagram; .tip-thumb (the small copy in the tips list) hides the
+   labels, readings and leader lines, so a drawing must read without them. */
+.tip-figure { margin: 0; }
+.tip-figure svg { display: block; width: 100%; height: auto; }
+.tip-figure .d-line { fill: none; stroke: var(--text-soft); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.tip-figure .d-faint { fill: none; stroke: var(--line-strong); stroke-width: 1; stroke-linecap: round; stroke-linejoin: round; }
+.tip-figure .d-accent { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.tip-figure .d-dash { stroke-dasharray: 3 4; }
+.tip-figure .d-dot { fill: var(--text-soft); stroke: none; }
+.tip-figure .d-dot-accent { fill: var(--accent); stroke: none; }
+.tip-figure .d-lit { fill: #ffffff14; }
+.tip-figure .d-dark { fill: var(--bg-deep); }
+.tip-figure .d-label { fill: var(--text-soft); font: 400 10.5px var(--font-body); }
+.tip-figure .d-reading { fill: var(--accent); font: 500 10px var(--font-mono); }
+.tip-figure.is-large { margin: 0 0 14px; padding: 10px; border: 1px solid var(--line); background: var(--bg-deep); }
+.tip-figure figcaption { margin-top: 6px; font: 500 11px/1.4 var(--font-mono); color: var(--muted); letter-spacing: .08em; text-transform: uppercase; }
+.tip-thumb { padding: 4px; border: 1px solid var(--line); background: var(--bg-deep); }
+.tip-thumb .d-label, .tip-thumb .d-reading, .tip-thumb .d-leader { display: none; }
+
+/* ===== Views (tabs), app.js: one view at a time instead of one long page ===== */
+.view-hidden { display: none !important; }
+/* The header menu is the tab bar; the current tab carries the amber tab rule */
+.bar nav a { position: relative; }
+.bar nav a[aria-current="page"] { color: var(--white); }
+.bar nav a[aria-current="page"]::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: 4px; height: 2px; background: var(--accent);
+}
+@media (min-width: 1280px) { .bar nav .tab-news { display: none; } }
+/* 761–959px (tablets): six tabs beside the logo only fit on one row with a tighter menu */
+@media (min-width: 761px) and (max-width: 959px) {
+  .bar { gap: 14px; }
+  .bar nav { gap: 8px 10px; }
+  .bar nav a { font-size: 13px; letter-spacing: 0; }
+}
+/* Phones: the menu becomes a bottom tab bar within thumb reach, and the sticky header keeps only
+   the logo. Text labels only (no icons), the current tab marked by the amber rule on top. */
+@media (max-width: 760px) {
+  .bar nav {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 60;
+    display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0;
+    width: auto; margin: 0; padding: 0 0 env(safe-area-inset-bottom);
+    background: var(--bg-deep); border-top: 1px solid var(--line);
+  }
+  .bar nav a {
+    display: flex; align-items: center; justify-content: center; min-height: 56px; padding: 0 2px;
+    font-size: 12.5px; text-align: center; color: var(--muted);
+  }
+  .bar nav a[aria-current="page"]::after { top: -1px; bottom: auto; }
+  body { padding-bottom: calc(57px + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 359px) { .bar nav a { font-size: 11.5px; } } /* six labels on a 320px phone */

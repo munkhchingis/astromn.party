@@ -210,6 +210,27 @@ if (!database.prepare("SELECT 1 FROM site_settings WHERE key = 'catalog_initiali
   }
   database.prepare("INSERT INTO site_settings (key) VALUES ('catalog_initialized')").run();
 }
+// Adds the starter problems once, straight into the archive, next to any the admins already wrote.
+// A problem with the same title is skipped, and the flag stops problems the admins later delete
+// from coming back. Each row goes in hidden and is shown by an UPDATE, because inserting a visible
+// problem fires archive_prior_problems, which would archive the current scheduled problem.
+if (!database.prepare("SELECT 1 FROM site_settings WHERE key = 'problems_initialized'").get()) {
+  const starterProblems = JSON.parse(readFileSync(resolve(root, 'problems.json'), 'utf8').replace(/^\uFEFF/, ''));
+  const exists = database.prepare('SELECT 1 FROM problems WHERE title = ?');
+  const insert = database.prepare(
+    'INSERT INTO problems (id,title,level,statement,answer,explanation,created,hidden,archived) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1)'
+  );
+  const show = database.prepare('UPDATE problems SET hidden = 0 WHERE id = ?');
+  // The archive lists problems newest first, so insert in reverse to keep the file's order on the page.
+  // (Startup setup already runs inside one transaction, so this is all-or-nothing.)
+  for (const item of starterProblems.toReversed()) {
+    if (exists.get(item.title)) continue;
+    const id = randomUUID();
+    insert.run(id, item.title, item.level, item.statement, item.answer, item.explanation, new Date().toISOString());
+    show.run(id);
+  }
+  database.prepare("INSERT INTO site_settings (key) VALUES ('problems_initialized')").run();
+}
 for (const {id} of database.prepare('SELECT id FROM products WHERE image IS NOT NULL').all()) {
   const photoId = randomUUID();
   database.prepare(`
@@ -501,6 +522,7 @@ const publicFiles = {
   '/index.html':['index.html','text/html; charset=utf-8'],
   '/style.css':['style.css','text/css; charset=utf-8'],
   '/app.js':['app.js','text/javascript; charset=utf-8'],
+  '/challenges.json':['challenges.json','application/json; charset=utf-8'],
   '/assets/quiet-space.jpg':['assets/quiet-space.jpg','image/jpeg'],
   '/assets/logo-mark.svg':['assets/logo-mark.svg','image/svg+xml'],
   '/assets/logo-bear.svg':['assets/logo-bear.svg','image/svg+xml'],
@@ -1080,7 +1102,7 @@ async function handleRequest(request, response) {
         if (path === '/' || path === '/index.html') {
           response.setHeader('Cache-Control', 'no-store');
           if (method === 'GET') recordVisit(request, response);
-        } else if (path === '/admin-login' || path === '/app.js' || path === '/admin.js' || path === '/style.css') {
+        } else if (path === '/admin-login' || path === '/app.js' || path === '/admin.js' || path === '/style.css' || path === '/challenges.json') {
           response.setHeader('Cache-Control', 'no-cache');
         }
         const stat = statSync(file);

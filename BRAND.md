@@ -66,10 +66,23 @@ site makes no requests to outside font services.
 - Behind the page: a sparse star field that twinkles and turns once every 90 minutes. Paused when the tab is hidden.
 - The free-photo slideshow starts on a random photo.
 - "Reduce motion": no video (still space photo), still stars.
-- **New Year season (15 Dec – 10 Jan, automatic):** the logo bear wears a Santa hat
+- **New Year season (15 Dec – 15 Jan, automatic; gone from 16 Jan):** the logo bear wears a Santa hat
   (`public/assets/logo-bear-hat.svg`), sparse snowflakes fall over the page and settle in a growing layer on
   top of the footer. With "reduce motion" no snow falls but the layer is shown. Test outside the
   season with `?season=newyear`; turn it off with `?season=off`.
+
+## Navigation
+- **Views, not one long page.** The homepage is split into tabs: Галерей (default, with the hero),
+  Дэлгүүр, Ажиглалт (tips + challenges; the "Одот тэнгэр" sky map opens from its heading),
+  Бодлого (this week's problem + archive), Тоглоом (the game) and Мэдээ (news + live stream).
+  A section joins a tab with `data-view="<tab>"`; app.js does the rest. Section numbers restart
+  at 01 in each tab. Six tabs is the most the phone tab bar holds at 390px.
+- **Header:** sticky. On desktop its menu is the tab bar, the current tab underlined in amber.
+  On phones the menu is a bottom tab bar (text only, amber rule on top of the current tab) and
+  the header keeps only the logo.
+- **Side columns** (news, live stream, free photo) stay beside every tab on wide screens; below
+  1280px they belong to tabs and the Мэдээ tab appears.
+- Section links (`#videos`, `#challenges`, `#problem=<id>`) still work and open the right tab.
 
 ## Shapes and components
 - **Radius:** square. `--radius: 0` for cards and panels, `--radius-sm: 2px` for controls. The
@@ -80,8 +93,17 @@ site makes no requests to outside font services.
 - **Buttons:** the primary button is amber with `--accent-ink` text; outline buttons are dark with
   a `--line-strong` border.
 - **Hero:** left-aligned. Headline, one sentence and one primary action. No eyebrow above it.
-- **Lists of text** (observing tips) use an editorial list with rules (title | summary | action),
-  not a grid of identical cards.
+- **Lists of text** (observing tips, observing challenges) use an editorial list with rules
+  (label in mono | title + summary | action), not a grid of identical cards. Problems keep their
+  card grid, because each card carries two actions (solve, discuss).
+- **Telescope popup:** photo and thumbnails beside the price (amber, Montserrat), at most three key
+  figures (optical design, aperture, focal length) and one primary "Захиалах" (left out when the
+  stock badge says sold out). The full spec sheet follows as a ruled table (mono key | value) under
+  a sticky heading with the A−/A+ reading-size control. Ordering and comments fold open with a mono +/−.
+  "захиалгаар" in a product name shows as an outlined mono tag, never as part of the name.
+- **Observing-tip diagrams:** line drawings in `--line` strokes with at most two amber elements (the
+  thing to look at, and one reading). The list shows them without labels.
+- **Links** look like links at rest (underline in `--accent-line`), not only on hover.
 - **Icons:** none beside a label that already says the same thing. A line icon may stand in for
   missing imagery (the shop's telescope placeholder). Never emoji.
 - **Footer:** a dark band with amber small-caps labels (address, phone, social media) and the slogan.
