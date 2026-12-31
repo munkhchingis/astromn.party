@@ -9,7 +9,6 @@ const storageSize = document.querySelector('#storage-size');
 const ordersList = document.querySelector('#orders');
 const postsList = document.querySelector('#posts');
 const productsList = document.querySelector('#admin-products');
-const commentList = document.querySelector('#admin-comments');
 const publishForm = document.querySelector('#publish-media');
 const freePhotoForm = document.querySelector('#publish-free-photo');
 const freePhotoList = document.querySelector('#admin-free-photos');
@@ -48,9 +47,8 @@ const cancelEdit = document.querySelector('#cancel-product-edit');
 const dateFormat = new Intl.DateTimeFormat('mn-MN', {dateStyle:'medium', timeStyle:'short', timeZone:'Asia/Ulaanbaatar'});
 const currency = new Intl.NumberFormat('mn-MN');
 const labels = {new:'Шинэ', confirmed:'Баталгаажсан', completed:'Дууссан', cancelled:'Цуцалсан'};
-const assistantPanels = new Set(['media-panel', 'free-photo-panel', 'news-panel', 'advice-panel', 'problem-panel']);
 let sessionToken = '';
-let canManageAll = false;
+let adminSignedIn = false;
 let visitTimer;
 let editingProduct = null;
 let productItems = [];
@@ -60,6 +58,25 @@ let problemItems = [];
 let editingProblem = null;
 let currentAd = null;
 let ads = {};
+const adsSwitch = document.querySelector('#ads-switch');
+const adsState = document.querySelector('#ads-state');
+let sectionEnabled;
+function showAdsSwitch(enabled) {
+  sectionEnabled = enabled;
+  adsSwitch.disabled = false;
+  adsSwitch.textContent = enabled ? 'Рекламын хэсгийг нуух' : 'Рекламын хэсгийг идэвхжүүлэх';
+  adsState.textContent = enabled ? 'Идэвхтэй · Нийтэлсэн реклам харагдана.' : 'Идэвхгүй · Хэрэглэгчдэд харагдахгүй.';
+}
+adsSwitch.onclick = async () => {
+  adsSwitch.disabled = true;
+  try {
+    const result = await request('ad-visibility', {enabled:!sectionEnabled});
+    showAdsSwitch(result.enabled);
+  } catch (error) {
+    adsState.textContent = error.message;
+    adsSwitch.disabled = false;
+  }
+};
 let adviceItems = [];
 let editingProductHidden = false;
 let storedPhotos = [];
@@ -111,7 +128,64 @@ heroSetActive.onclick = async () => {
   }
 };
 
+const dash = id => document.getElementById(id);
+login.elements.account.onchange = () => {
+  const custom = login.elements.account.value === 'other';
+  dash('custom-login').hidden = !custom;
+  login.elements.username.disabled = !custom;
+  login.elements.username.required = custom;
+};
+login.elements.account.onchange();
+
+async function loadUsers() {
+  const token = sessionToken;
+  const list = dash('user-list');
+  try {
+    const users = await request('users');
+    if (sessionToken !== token) return;
+    list.replaceChildren();
+    for (const {account} of users) {
+      const row = document.createElement('li');
+      row.textContent = account;
+      list.append(row);
+    }
+    if (!users.length) list.textContent = 'Шинэ хэрэглэгч бүртгээгүй байна.';
+  } catch (error) {
+    if (sessionToken === token) list.textContent = error.message;
+  }
+}
+dash('create-user').onsubmit = async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const status = dash('user-status');
+  const token = sessionToken;
+  const password = dash('new-pass').value;
+  if (password !== dash('repeat-pass').value) {
+    status.textContent = 'Нууц үг таарахгүй байна.';
+    return;
+  }
+  const button = form.querySelector('button');
+  button.disabled = true;
+  try {
+    const account = dash('new-account').value.trim().toLowerCase();
+    await request('users', {account,password}, 'POST');
+    if (token !== sessionToken) return;
+    form.reset();
+    status.textContent = account + ' бүртгэгдлээ. Нэвтрэхдээ «Өөр хэрэглэгч» сонгоно уу.';
+    await loadUsers();
+  } catch (error) {
+    if (token === sessionToken) status.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+};
+
 function showPanel(panel) {
+  if (panel.dataset.panel === 'problem-panel' && adminSignedIn) loadProblemQueue();
+  if (panel.dataset.panel === 'users-panel' && adminSignedIn) loadUsers();
+  if (panel.dataset.panel === 'comments-panel' && adminSignedIn) loadFeedback();
+  if (panel.dataset.panel === 'overview-panel' && adminSignedIn) renderOverview();
+  if (panel.dataset.panel === 'order-panel' && adminSignedIn) renderOrders();
   for (const button of menu) {
     const active = button === panel;
     button.setAttribute('aria-pressed', active);
@@ -132,26 +206,49 @@ function element(tag, text, className) {
   return node;
 }
 
-function setSignedIn(signedIn, canManage = false) {
-  canManageAll = signedIn && canManage;
+function setSignedIn(signedIn, canCreateUsers = false) {
+  adminSignedIn = signedIn;
+  dash('create-user').hidden = !signedIn || !canCreateUsers;
+  clearProblemQueue(signedIn && canCreateUsers);
+  setProblemReview();
+  document.body.classList.toggle('is-admin', signedIn);
+  document.querySelector('.admin-page > .section-head').hidden = signedIn;
+  menuSearch.hidden = !signedIn;
+  menuSearch.value = '';
+  dash('menu-empty').hidden = true;
+  dash('admin-identity').hidden = !signedIn;
+  dash('admin-identity').textContent = signedIn ? (login.elements.account.value === 'other' ? login.elements.username.value : login.elements.account.selectedOptions[0].textContent) : '';
   login.hidden = signedIn;
   dashboard.hidden = !signedIn;
   logout.hidden = !signedIn;
-  visitCounter.hidden = !canManage;
-  for (const button of menu) button.hidden = signedIn && !canManage && !assistantPanels.has(button.dataset.panel);
+  visitCounter.hidden = !signedIn;
+  for (const button of menu) button.hidden = false;
   menu[0].closest('nav').hidden = false;
-  document.querySelector('#post-management').hidden = !canManage;
+  document.querySelector('#post-management').hidden = !signedIn;
   clearInterval(visitTimer);
-  if (canManage) visitTimer = setInterval(refreshVisits, 30000);
+  if (signedIn) visitTimer = setInterval(refreshVisits, 30000);
   if (!signedIn) {
+    dash('create-user').reset();
+    dash('user-list').replaceChildren();
+    dash('user-status').textContent = '';
     sessionToken = '';
     passwordField.value = '';
     visitCount.textContent = '0';
     ordersList.replaceChildren();
+    orderItems = [];
+    feedbackItems = [];
+    feedbackSources = [];
+    dash('feedback-list').replaceChildren();
+    dash('feedback-search').value = dash('feedback-type').value = '';
+    dash('feedback-count').hidden = true;
+    dash('feedback-count').textContent = dash('feedback-status').textContent = '';
+    dash('feedback-refresh').disabled = false;
+    orderSearch.value = orderFilter.value = '';
+    for (const box of document.querySelectorAll('#overview-panel [id^="dash-"]')) box.replaceChildren();
     postsList.querySelectorAll('form').forEach((form) => audioRecorders.get(form)?.clear());
     postsList.replaceChildren();
     productsList.replaceChildren();
-    commentList.replaceChildren();
+
     newsList.replaceChildren();
     problemList.replaceChildren();
     freePhotoItems = [];
@@ -205,7 +302,7 @@ async function request(path, body, method = body ? 'PATCH' : 'GET') {
   const response = await fetch('/api/admin/' + path, options);
   const result = await response.json();
   if (response.status === 401 && sessionToken === usedToken) setSignedIn(false);
-  if (!response.ok) throw new Error(result.error || 'Үйлдэл амжилтгүй боллоо.');
+  if (!response.ok) throw Object.assign(new Error(result.error || 'Үйлдэл амжилтгүй боллоо.'), {status:response.status});
   return result;
 }
 
@@ -242,7 +339,8 @@ function renderOrder(order) {
   const save = element('button', 'Хадгалах', 'outline');
   save.type = 'button';
   save.onclick = () => update(save, 'orders/' + order.id, {status:select.value}, (result) => {
-    select.value = result.status;
+    order.status = result.status;
+    if (adminSignedIn) renderOrders();
   });
   const actions = element('div', undefined, 'admin-actions');
   actions.append(statusLabel, save);
@@ -250,39 +348,6 @@ function renderOrder(order) {
   card.append(element('h3', order.name), contact, reference, items,
     element('p', 'Нийт ' + currency.format(order.total) + ' ₮'), actions);
   return card;
-}
-
-function renderComments(comments) {
-  if (!comments.length) {
-    commentList.replaceChildren(element('p', 'Сэтгэгдэл алга байна.'));
-    return;
-  }
-  commentList.replaceChildren(...comments.map((comment) => {
-    const card = element('article', undefined, 'card admin-item');
-    const where = (comment.section === 'product' ? 'Дуран: ' : 'Зураг: ') + comment.target;
-    const remove = element('button', 'Устгах', 'outline delete-button');
-    remove.type = 'button';
-    remove.setAttribute('aria-label', comment.author + '-ийн сэтгэгдлийг устгах');
-    remove.onclick = async () => {
-      if (!window.confirm(comment.author + '-ийн сэтгэгдлийг бүрмөсөн устгах уу?')) return;
-      remove.disabled = true;
-      try {
-        await request('comments/' + comment.section + '/' + comment.id, null, 'DELETE');
-        card.remove();
-        if (!commentList.children.length) commentList.append(element('p', 'Сэтгэгдэл алга байна.'));
-        notice.textContent = 'Сэтгэгдлийг устгалаа.';
-      } catch (error) {
-        notice.textContent = error.message;
-        remove.disabled = false;
-      }
-    };
-    const actions = element('div', undefined, 'admin-actions');
-    actions.append(remove);
-    card.append(element('h3', comment.author), element('p', where, 'muted'),
-      element('p', dateFormat.format(new Date(comment.created)), 'muted'),
-      element('p', comment.body, 'preserve-lines'), actions);
-    return card;
-  }));
 }
 
 function renderPost(post) {
@@ -526,6 +591,7 @@ async function editProduct(item) {
   storedPhotos = item.images;
   productForm.elements.name.value = item.name;
   productForm.elements.description.value = item.description;
+  productForm.elements.stock.value = item.stock ?? '';
   productForm.elements.price.value = item.price;
   productForm.elements.youtube.value = item.youtubeId ? 'https://www.youtube.com/watch?v=' + item.youtubeId : '';
   productForm.elements.images.required = false;
@@ -564,7 +630,7 @@ function renderProducts() {
     });
     actions.prepend(edit);
     card.append(element('h3', item.name), element('p', item.description),
-      element('p', currency.format(item.price) + ' ₮'), publicationStatus(item), actions);
+      element('p', currency.format(item.price) + ' ₮'), element('p', item.stock == null ? 'Нөөц лавлах' : item.stock === 0 ? 'Зарагдаж дууссан' : 'Бэлэн ' + item.stock + ' ш'), publicationStatus(item), actions);
     return card;
   }));
   if (!productItems.length) productsList.append(element('p', 'Каталогт дуран алга байна.'));
@@ -576,7 +642,7 @@ function publicationStatus(item) {
 
 function itemActions(item, name, path, onVisibility, onDelete) {
   const actions = element('div', undefined, 'admin-actions');
-  if (!canManageAll) return actions;
+  if (!adminSignedIn) return actions;
   const toggle = element('button', item.hidden ? 'Дахин нийтлэх' : 'Буулгах', 'outline');
   const remove = element('button', 'Устгах', 'outline delete-button');
   toggle.type = remove.type = 'button';
@@ -596,7 +662,8 @@ function itemActions(item, name, path, onVisibility, onDelete) {
     onVisibility(await request(path, {hidden:!item.hidden}));
   }, item.hidden ? 'Дахин нийтэллээ.' : 'Нийтлэлийг буулгалаа.');
   remove.onclick = () => {
-    if (!window.confirm('«' + name + '» бүрмөсөн устгах уу?')) return;
+    const warning = path.startsWith('problems/') ? 'Архивт үлдээвэл сурагчид дахин үзэж чадна. Устгавал бодлого, сэтгэгдэл, хариу бүгд арилна. Үргэлжлүүлэх үү?' : '«' + name + '» бүрмөсөн устгах уу?';
+    if (!window.confirm(warning)) return;
     change(async () => {
       await request(path, null, 'DELETE');
       onDelete();
@@ -845,7 +912,10 @@ function renderNews() {
       renderNews();
     });
     actions.prepend(edit);
-    card.append(element('h3', item.title), element('p', item.summary), publicationStatus(item), actions);
+    const published = element('time', dateFormat.format(new Date(item.created)), 'muted');
+    published.dateTime = item.created;
+    published.title = 'Нийтэлсэн цаг · Улаанбаатар';
+    card.append(element('h3', item.title), published, element('p', item.summary), publicationStatus(item), actions);
     return card;
   }));
   if (!newsItems.length) newsList.append(element('p', 'Мэдээ алга байна.'));
@@ -861,9 +931,187 @@ handleForm(newsForm, async (data) => {
   return id ? 'Мэдээг шинэчиллээ.' : 'Мэдээг нийтэллээ.';
 });
 
+// Only main admins receive the unfiltered queue. Keep answers separate from general comments.
+const queueBox = dash('problem-queue');
+const topicFilter = dash('problem-topic');
+const kindFilter = dash('problem-kind');
+const statusFilter = dash('problem-status');
+const moderationNotice = dash('moderation-notice');
+const fetchQueue = dash('queue-refresh');
+let discussionItems = [], queueVersion = 0;
+let isModerator = false;
+
+function clearProblemQueue(canModerate) {
+  isModerator = canModerate;
+  queueVersion++;
+  discussionItems = [];
+  queueBox.hidden = !canModerate;
+  dash('open-problem-queue').hidden = !canModerate;
+  dash('queue-count').textContent = moderationNotice.textContent = '';
+  dash('queue-items').replaceChildren();
+  fetchQueue.disabled = false;
+  topicFilter.replaceChildren(new Option('Бүх бодлого',''));
+  kindFilter.value = '';
+  statusFilter.value = 'pending';
+}
+
+function effectiveVisibility(row) {
+  const problem = problemItems.find(p => p.id === row.problemId);
+  if (row.status === 'pending') return 'Шалгаагүй';
+  if (row.status !== 'approved') return 'Нуусан';
+  if (row.parentId && discussionItems.find(r=>r.id===row.parentId)?.status !== 'approved') return 'Зөвшөөрсөн · Эх сэтгэгдэл хаалттай';
+  if (problem?.hidden ?? row.problemHidden) return 'Зөвшөөрсөн · Бодлогыг буулгасан';
+  if (row.kind === 'answer' && !(problem?.answerVisible ?? row.answerVisible)) {
+    return 'Зөвшөөрсөн · Бодлогын хариуг нээхэд харагдана';
+  }
+  return 'Нийтэд харагдаж байна';
+}
+
+function renderProblemQueue() {
+  if (!isModerator) return;
+  const selected = topicFilter.value;
+  const topics = new Map(problemItems.map(p=>[p.id,p.title]));
+  for (const row of discussionItems) if (!topics.has(row.problemId)) topics.set(row.problemId,row.title);
+  topicFilter.replaceChildren(new Option('Бүх бодлого',''),...[...topics].map(([id,title])=>new Option(title,id)));
+  if (topics.has(selected)) topicFilter.value = selected;
+  const pending = discussionItems.filter(row=>row.status === 'pending').length;
+  dash('queue-count').textContent = 'Шалгаагүй ' + pending + ' · Нийт ' + discussionItems.length;
+  const rows = discussionItems.filter(row =>
+    (!topicFilter.value || topicFilter.value === row.problemId) &&
+    (!kindFilter.value || row.kind === kindFilter.value) &&
+    (!statusFilter.value || row.status === statusFilter.value));
+  const list = dash('queue-items');
+  list.replaceChildren();
+  if (!rows.length) {
+    list.append(element('p', discussionItems.length ? 'Сонгосон шүүлтүүрт тохирох бичвэр алга.' : 'Одоогоор сэтгэгдэл, хариу ирээгүй байна.', 'muted'));
+  }
+  for (const row of rows) {
+    const article = element('article', undefined, 'card admin-item');
+    const heading = element('div', undefined, 'dash-heading');
+    const type = row.parentId ? 'Сэтгэгдлийн хариу' : row.kind === 'answer' ? 'Бодлогын хариу' : 'Сэтгэгдэл';
+    const when = element('time', dateFormat.format(new Date(row.created)), 'muted');
+    when.dateTime = row.created;
+    heading.append(element('strong', type+' · '+row.author), when);
+    const problem = problemItems.find(p => p.id === row.problemId);
+    const status = effectiveVisibility(row);
+    const controls = element('div', undefined, 'admin-actions');
+    const act = (title,decision) => {
+      const btn = element('button',title,decision === 'delete' ? 'outline delete-button' : 'outline');
+      btn.type = 'button';
+      btn.onclick = async () => {
+        if (!isModerator) return;
+        const threaded = row.kind === 'comment' && !row.parentId;
+        if (decision === 'delete' && !window.confirm(threaded ? 'Энэ сэтгэгдэл болон түүнд ирсэн бүх хариуг бүрмөсөн устгах уу?' : 'Энэ бичвэрийг бүрмөсөн устгах уу?')) return;
+        if (decision === 'hidden' && threaded && !window.confirm('Сэтгэгдлийг нуухад түүнд ирсэн хариунууд мөн харагдахгүй болно. Үргэлжлүүлэх үү?')) return;
+        const token = sessionToken;
+        queueVersion++;
+        fetchQueue.disabled = false;
+        controls.querySelectorAll('button').forEach(b=>b.disabled = true);
+        moderationNotice.textContent = 'Хадгалж байна…';
+        try {
+          const path = 'problem-discussion/' + encodeURIComponent(row.id);
+          const result = decision === 'delete' ? await request(path,null,'DELETE') : await request(path,{status:decision});
+          if (token !== sessionToken || !isModerator) return;
+          queueVersion++;
+          fetchQueue.disabled = false;
+          if (decision === 'delete') {
+            discussionItems = discussionItems.filter(r=>r.id !== row.id && r.parentId !== row.id);
+            moderationNotice.textContent = 'Бичвэрийг устгалаа.';
+          } else {
+            discussionItems = discussionItems.map(r=>r.id === row.id ? result : r);
+            moderationNotice.textContent = type + ' · ' + effectiveVisibility(result);
+          }
+          renderProblemQueue();
+        } catch (error) {
+          if (token === sessionToken) moderationNotice.textContent = error.message;
+          controls.querySelectorAll('button').forEach(b=>b.disabled = false);
+        }
+      };
+      controls.append(btn);
+    };
+    if (row.status !== 'approved') act('Зөвшөөрөх','approved');
+    if (row.status !== 'hidden') act('Нуух','hidden');
+    act('Устгах','delete');
+    article.append(heading,element('h4',problem?.title || row.title),element('p',row.body,'preserve-lines'),
+      element('span',status,'solution-tag '+(status === 'Нийтэд харагдаж байна' ? 'solution-approved':'solution-held')),controls);
+    if (row.parentId) article.insertBefore(element('blockquote',(row.parentAuthor || 'Эх сэтгэгдэл')+' · '+(row.parentBody || '—'),'muted'),article.querySelector('.preserve-lines'));
+    list.append(article);
+  }
+}
+
+async function loadProblemQueue() {
+  if (!isModerator || fetchQueue.disabled) return;
+  const version = ++queueVersion;
+  fetchQueue.disabled = true;
+  moderationNotice.textContent = 'Шинэчилж байна…';
+  try {
+    const rows = await request('problem-discussion');
+    if (version !== queueVersion || !isModerator) return;
+    discussionItems = rows;
+    moderationNotice.textContent = '';
+    renderProblemQueue();
+  } catch (error) {
+    if (version === queueVersion) moderationNotice.textContent = error.message;
+  } finally {
+    if (version === queueVersion) fetchQueue.disabled = false;
+  }
+}
+
+function focusProblemQueue(id = '') {
+  if (!isModerator) return;
+  topicFilter.value = id;
+  statusFilter.value = id ? '' : 'pending';
+  kindFilter.value = '';
+  renderProblemQueue();
+  queueBox.scrollIntoView({block:'start'});
+  topicFilter.focus({preventScroll:true});
+}
+for (const filter of [statusFilter,topicFilter,kindFilter]) filter.onchange = renderProblemQueue;
+fetchQueue.onclick = loadProblemQueue;
+dash('open-problem-queue').onclick = () => { openAdminPanel('problem-panel');focusProblemQueue(); };
+
+
+function showAnswerEffect() {
+  const explained = Boolean(problemForm.elements.explanation.value.trim());
+  const approved = problemForm.elements.answerApproved.checked;
+  const proposed = !document.querySelector('#suggested-solution').hidden;
+  const effect = document.querySelector('#solution-effect');
+  if (problemForm.elements.answerApproved.disabled) {
+    effect.className = 'solution-held';
+    effect.textContent = 'Зөвхөн үндсэн админ тайлбар оруулж, хариуг нээх боломжтой.';
+    return;
+  }
+  effect.className = explained || approved ? 'solution-approved' : 'solution-held';
+  effect.textContent = explained
+    ? 'Хадгалахад хариу болон таны тайлбар нээгдэнэ.'
+    : approved
+      ? proposed ? 'Хадгалахад хариу болон санал болгосон бодолт нээгдэнэ.' : 'Хадгалахад хариу нээгдэнэ.'
+      : 'Хадгалахад хариу болон бодолт нууц хэвээр байна.';
+}
+function setProblemReview(item = {}) {
+  const canApprove = !dash('create-user').hidden;
+  problemForm.elements.guideText.disabled = !canApprove;
+  dash('public-guide-label').hidden = !canApprove;
+  problemForm.elements.guideText.value = canApprove ? item.guideText || '' : '';
+  problemForm.elements.answerApproved.disabled = !canApprove;
+  problemForm.elements.explanation.disabled = !canApprove;
+  problemForm.elements.answerApproved.checked = canApprove && item.answerApproved === true;
+  const proposal = [...new Set([item.proposedExplanation,item.detailedSolution].filter(Boolean))].join('\n\n');
+  document.querySelector('#solution-text').textContent = canApprove ? proposal : '';
+  document.querySelector('#suggested-solution').hidden = !canApprove || !proposal;
+  problemForm.elements.embed.readOnly = Boolean(item.automated);
+  document.querySelector('#diagram-label').textContent = item.automated
+    ? 'Ажиглах дүрслэл · Бодлоготой хамт харагдана. Зөвхөн унших.'
+    : 'HTML дүрслэл · Хариутай хамт харагдана';
+  showAnswerEffect();
+}
+problemForm.elements.explanation.addEventListener('input', showAnswerEffect);
+problemForm.elements.answerApproved.addEventListener('change', showAnswerEffect);
+setProblemReview();
 function resetProblemEditor() {
   editingProblem = null;
   problemForm.reset();
+  setProblemReview();
   problemForm.elements.removeImage.closest('label').hidden = true;
   problemForm.elements.removeVideo.closest('label').hidden = true;
   problemForm.elements.removeAudio.closest('label').hidden = true;
@@ -875,17 +1123,24 @@ function resetProblemEditor() {
 cancelProblemEdit.onclick = resetProblemEditor;
 
 function renderProblems() {
+  renderProblemQueue();
   problemList.replaceChildren(...problemItems.map((item) => {
     const card = element('article', undefined, 'card admin-item');
-    const edit = element('button', 'Засах / Тайлбарлах', 'outline');
+    const canApprove = !dash('create-user').hidden;
+    const edit = element('button', canApprove ? 'Засах / Хариу шалгах' : 'Засах', 'outline');
+    if (!canApprove && (item.automated || item.answerVisible)) {
+      edit.disabled = true;
+      edit.textContent = 'Зөвхөн үндсэн админ засна';
+    }
     edit.type = 'button';
     edit.onclick = () => {
       if (problemForm.querySelector('[type=submit]').disabled) return;
       resetProblemEditor();
       editingProblem = item.id;
-      for (const field of ['title','level','statement','answer','explanation','videoUrl']) {
+      for (const field of ['title','level','statement','answer','explanation','embed','videoUrl']) {
         problemForm.elements[field].value = item[field] || '';
       }
+      setProblemReview(item);
       problemForm.elements.removeImage.closest('label').hidden = !item.imageSrc;
       problemForm.elements.removeVideo.closest('label').hidden = !item.video;
       problemForm.elements.removeAudio.closest('label').hidden = !item.audioSrc;
@@ -898,19 +1153,51 @@ function renderProblems() {
       problemItems = problemItems.map((entry) => entry.id === result.id ? result : entry);
       renderProblems();
     }, () => {
+      discussionItems = discussionItems.filter(row=>row.problemId !== item.id);
       if (editingProblem === item.id) resetProblemEditor();
       problemItems = problemItems.filter((entry) => entry.id !== item.id);
       renderProblems();
     });
     actions.prepend(edit);
+    const remove = actions.querySelector('.delete-button');
+    if (remove && (!canApprove || !item.archived)) remove.remove();
+    if (canApprove) {
+      const archive = element('button',item.archived ? 'Архиваас сэргээх' : 'Архивлах','outline');
+      archive.type = 'button';
+      archive.onclick = async () => {
+        const token = sessionToken;
+        const disabled = [...actions.querySelectorAll('button:not(:disabled)')];
+        disabled.forEach(b=>b.disabled=true);
+        const release = ()=>disabled.forEach(b=>b.disabled=false);
+        try {
+          const changed = await request('problems/'+item.id,{archived:!item.archived});
+          if (token !== sessionToken) return;
+          problemItems = problemItems.map(p=>p.id===changed.id ? changed : p);
+          renderProblems();
+          notice.textContent = changed.archived ? 'Бодлогыг архивт шилжүүллээ.' : 'Бодлогыг сэргээв.';
+        } catch (error) {
+          if (token === sessionToken) notice.textContent = error.message;
+        } finally { release(); }
+      };
+      const review = element('button','Сэтгэгдэл, хариу үзэх','outline');
+      review.type = 'button';
+      review.onclick = ()=>focusProblemQueue(item.id);
+      actions.insertBefore(archive,actions.children[1]);
+      actions.insertBefore(review,archive);
+    }
     const meta = [
+      item.archived ? 'Архив' : 'Идэвхтэй',
+      item.created ? dateFormat.format(new Date(item.created)) : '', 
       item.level ? 'Түвшин: ' + item.level : '',
-      item.explanation || item.video || item.audioSrc ? 'Тайлбартай' : 'Тайлбар оруулаагүй',
+      item.automated ? 'Автомат бодлого' : 'Гараар оруулсан',
+      item.explanation ? 'Админы тайлбартай' : item.answerApproved ? 'Зөвшөөрсөн' : '',
     ].filter(Boolean).join(' · ');
     card.append(
       element('h3', item.title),
       element('p', item.statement),
       element('p', meta, 'muted'),
+      element('span', item.answerVisible ? 'Хариу нээлттэй' : 'Хариу хүлээгдэж байна',
+        'solution-tag ' + (item.answerVisible ? 'solution-approved' : 'solution-held')),
       publicationStatus(item),
       actions,
     );
@@ -921,9 +1208,10 @@ function renderProblems() {
 
 handleForm(problemForm, async (data) => {
   const id = editingProblem;
+  data.set('answerApproved', data.get('answerApproved') === '1' ? '1' : '0');
   if (data.has('removeVideo')) data.delete('videoUrl');
   const item = await request(id ? 'problems/' + id : 'problems', data, id ? 'PATCH' : 'POST');
-  problemItems = id ? problemItems.map((entry) => entry.id === id ? item : entry) : [item, ...problemItems];
+  problemItems = id ? problemItems.map((entry) => entry.id === id ? item : entry) : [item, ...problemItems.map(p=>p.hidden ? p : {...p,archived:true})];
   renderProblems();
   resetProblemEditor();
   return id ? 'Бодлогыг шинэчиллээ.' : 'Бодлогыг нийтэллээ.';
@@ -1118,18 +1406,18 @@ login.onsubmit = async (event) => {
   notice.textContent = '';
   try {
     const {token, account} = await request('login', {
-      account:login.elements.account.value,
+      account:login.elements.account.value === 'other' ? login.elements.username.value.trim().toLowerCase() : login.elements.account.value,
       password:passwordField.value
     }, 'POST');
     sessionToken = token;
     passwordField.value = '';
-    const canManage = account === 'admin';
-    const {orders = [], media = [], freePhotos = [], products = [], news = [], problems = [], ad, secondAd, advice = [], visits, comments = [], storageBytes = 0} = await request('dashboard');
-    setSignedIn(true, canManage);
+    const {orders = [], media = [], freePhotos = [], products = [], news = [], problems = [], problemDiscussion = [], ad, secondAd, adsEnabled, advice = [], visits, comments = [], storageBytes = 0} = await request('dashboard');
+    setSignedIn(true, account === 'admin');
     freePhotoItems = freePhotos;
     renderFreePhotoList();
     newsItems = news;
     problemItems = problems;
+    discussionItems = isModerator ? problemDiscussion : [];
     renderNews();
     renderProblems();
     adviceItems = advice;
@@ -1140,20 +1428,24 @@ login.onsubmit = async (event) => {
     }));
     if (advice.some(({id}) => id === 'meteor-showers')) adviceForm.elements.tip.value = 'meteor-showers';
     fillAdvice();
-    if (canManage) {
-      ordersList.replaceChildren(...(orders.length ? orders.map(renderOrder) : [element('p', 'Захиалга алга байна.')]));
-      postsList.replaceChildren(...(media.length ? media.map(renderPost) : [element('p', 'Галерейд нийтлэл алга байна.')]));
-      productItems = products;
-      renderProducts();
-      renderComments(comments);
-      ads = {1:ad, 2:secondAd};
-      fillAd(ads[adForm.elements.slot.value]);
-      visitCount.textContent = currency.format(visits.count);
-      storageSize.textContent = 'Мэдээллийн сан: ' + (storageBytes >= 1024 ** 3
-        ? (storageBytes / 1024 ** 3).toFixed(2) + ' ГБ' : (storageBytes / 1024 ** 2).toFixed(1) + ' МБ');
-    }
-    showPanel(menu[0]);
-    logout.focus();
+    orderItems = orders;
+    feedbackSources = [
+      ...[...media, ...freePhotos].filter(row => !row.hidden && (row.type === 'image' || row.imageSrc)),
+      ...products.filter(row => !row.hidden).map(row => ({id:row.id, title:row.name, product:true}))
+    ];
+    loadFeedback();
+    postsList.replaceChildren(...(media.length ? media.map(renderPost) : [element('p', 'Галерейд нийтлэл алга байна.')]));
+    productItems = products;
+    renderProducts();
+    showAdsSwitch(adsEnabled);
+    ads = {1:ad, 2:secondAd};
+    fillAd(ads[adForm.elements.slot.value]);
+    visitCount.textContent = currency.format(visits.count);
+    storageSize.textContent = 'Мэдээллийн сан: ' + (storageBytes >= 1024 ** 3
+      ? (storageBytes / 1024 ** 3).toFixed(2) + ' ГБ' : (storageBytes / 1024 ** 2).toFixed(1) + ' МБ');
+    const firstPanel = menu.find(button => !button.hidden);
+    showPanel(firstPanel);
+    firstPanel.focus();
   } catch (error) {
     sessionToken = '';
     notice.textContent = error.message;
@@ -1205,3 +1497,256 @@ document.addEventListener('change', (event) => { if (event.target.matches?.('inp
 document.addEventListener('reset', () => setTimeout(refreshFilePicks));
 new MutationObserver(() => enhanceFilePicks()).observe(document.body, {childList:true, subtree:true});
 setInterval(() => { if (!document.hidden) refreshFilePicks(); }, 700);
+const menuSearch = dash('menu-search');
+const orderSearch = dash('order-search');
+const orderFilter = dash('order-filter');
+let orderItems = [];
+let boardView = true;
+function filterMenu() {
+  const search = menuSearch.value.trim().toLowerCase();
+  for (const button of menu) {
+    button.hidden = !adminSignedIn ||
+      !button.textContent.toLowerCase().includes(search);
+  }
+  dash('menu-empty').hidden = menu.some(button => !button.hidden);
+}
+menuSearch.oninput = filterMenu;
+function openAdminPanel(id) {
+  if (!adminSignedIn) return;
+  menuSearch.value = '';
+  filterMenu();
+  showPanel(menu.find(button => button.dataset.panel === id));
+  window.scrollTo(0, 0);
+}
+menuSearch.onkeydown = event => {
+  const match = menu.find(button => !button.hidden);
+  if (event.key === 'Enter' && match) openAdminPanel(match.dataset.panel);
+};
+for (const button of document.querySelectorAll('[data-open]')) {
+  button.onclick = () => openAdminPanel(button.dataset.open);
+}
+
+const paths = [
+  'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  'M3 4h18v16H3zM3 17l6-6 4 4 3-3 5 5M16 8h1',
+  'M4 6h4l2-3h4l2 3h5v14H3V6zM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
+  'M5 4h16v16H5zM2 7v12M9 9h8M9 13h8M9 17h4',
+  'M3 9h5l12-5v16L8 15H3zM7 15l2 6h3l-2-5',
+  'M3 5h18v14H3zM10 9l5 3-5 3z',
+  'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
+  'M9 8a3 3 0 1 1 5 2.5Q12 12 12 14M12 17v.5M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
+  'M3 11l16-8 3 7-17 5zM12 14l-5 7M12 14l5 7M14 6l3 6',
+  'M4 6h16l1 15H3zM9 9V5a3 3 0 0 1 6 0v4',
+  'M3 4h18v13H9l-6 4zM7 9h10M7 13h6',
+  'M10 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M3 21v-2a7 6 0 0 1 14 0v2M17 8h6M20 5v6'
+];
+menu.forEach((button, index) => {
+  const icon = document.createElementNS('http://www.w3.org/2000/svg','svg');
+  icon.setAttribute('viewBox','0 0 24 24');
+  icon.setAttribute('aria-hidden','true');
+  const path = document.createElementNS(icon.namespaceURI,'path');
+  path.setAttribute('d', paths[index]);
+  icon.append(path);
+  button.prepend(icon);
+});
+
+for (const [value, label] of Object.entries(labels)) orderFilter.add(new Option(label, value));
+orderSearch.oninput = orderFilter.onchange = renderOrders;
+dash('order-view').onclick = () => {
+  boardView = !boardView;
+  dash('order-view').textContent = boardView ? 'Жагсаалтаар харах' : 'Самбараар харах';
+  renderOrders();
+};
+function renderOrders() {
+  if (!adminSignedIn) return;
+  const query = orderSearch.value.trim().toLowerCase();
+  const rows = orderItems.filter(order => (!orderFilter.value || order.status === orderFilter.value) &&
+    [order.name, order.phone, order.id, ...order.items.map(item => item.name)]
+      .some(value => String(value).toLowerCase().includes(query)));
+  ordersList.className = boardView ? 'order-board' : 'order-rows';
+  ordersList.replaceChildren();
+  if (!boardView) {
+    ordersList.append(...rows.map(renderOrder));
+    if (!rows.length) ordersList.append(element('p','Захиалга олдсонгүй.'));
+    return;
+  }
+  for (const [key,label] of Object.entries(labels)) {
+    if (orderFilter.value && key !== orderFilter.value) continue;
+    const group = rows.filter(order => order.status === key);
+    const column = element('div', undefined, 'order-column');
+    column.dataset.state = key;
+    const title = element('h3',label);
+    title.append(element('span',group.length));
+    column.append(title,...group.map(renderOrder));
+    if (!group.length) column.append(element('p','Захиалга алга','muted'));
+    ordersList.append(column);
+  }
+}
+
+const localDate = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Ulaanbaatar'});
+function renderOverview() {
+  const news = newsItems.filter(item => !item.hidden);
+  const products = productItems.filter(item => !item.hidden);
+  const pending = orderItems.filter(item => item.status === 'new');
+  const today = localDate.format(new Date());
+  const dayOf = item => localDate.format(new Date(item.created));
+  dash('dash-date').textContent = today.replaceAll('-','.') + ' · Улаанбаатар';
+  dash('dash-orders').textContent = pending.length;
+  dash('dash-total').textContent = 'Нийт ' + orderItems.length + ' захиалга';
+  dash('dash-stock').textContent = products.some(p => p.stock != null)
+    ? currency.format(products.reduce((sum,p) => sum + (p.stock ?? 0),0)) + ' ш' : '—';
+  const unknown = products.filter(p => p.stock == null).length;
+  dash('dash-models').textContent = products.length + ' загвар' + (unknown ? ' · ' + unknown + ' нь нөөц тодорхойгүй' : '');
+  dash('dash-news').textContent = news.length;
+  dash('dash-today').textContent = 'Өнөөдөр ' + news.filter(item => dayOf(item) === today).length + ' мэдээ';
+  const days = Array.from({length:7},(_,index) => {
+    const date = localDate.format(new Date(Date.now() - (6-index)*86400000));
+    return {date, counts:[news,orderItems].map(rows => rows.filter(row => dayOf(row) === date).length)};
+  });
+  const max = Math.max(1,...days.flatMap(day => day.counts));
+  dash('dash-days').replaceChildren(...days.map(({date,counts}) => {
+    const group = element('div');
+    group.setAttribute('aria-label', date + ' · Мэдээ ' + counts[0] + ', захиалга ' + counts[1]);
+    const bars = element('div', undefined, 'dash-bars');
+    for (const count of counts) {
+      const bar = element('span');
+      bar.style.height = Math.max(2, count/max*100) + '%';
+      if (count) bar.append(element('small',count));
+      bars.append(bar);
+    }
+    group.append(bars,element('small',date.slice(5).replace('-','.')));
+    return group;
+  }));
+  dash('dash-progress').replaceChildren(...Object.entries(labels).map(([key,label]) => {
+    const value = orderItems.filter(order => order.status === key).length;
+    const row = element('div',label,'dash-meter');
+    row.dataset.state = key;
+    const meter = element('progress');
+    meter.max = orderItems.length || 1;
+    meter.value = value;
+    meter.setAttribute('aria-label',label);
+    row.append(element('span',value),meter);
+    return row;
+  }));
+  function list(id, rows, describe, panel, empty) {
+    const target = dash(id);
+    target.replaceChildren(...rows.slice(0,5).map(row => {
+      const [name, value] = describe(row);
+      const button = element('button',undefined,'dash-row');
+      button.append(element('span',name),element('small',value));
+      button.onclick = () => {
+        if (panel === 'order-panel') {
+          orderFilter.value = 'new';
+          orderSearch.value = row.id;
+        }
+        openAdminPanel(panel);
+      };
+      return button;
+    }));
+    if (!rows.length) target.append(element('p',empty,'muted'));
+  }
+  list('dash-inventory', products.sort((a,b) => (a.stock ?? Infinity)-(b.stock ?? Infinity)),
+    p => [p.name,p.stock == null ? 'Лавлах' : p.stock ? p.stock + ' ш' : 'Дууссан'],'product-panel','Дуран алга.');
+  list('dash-headlines',news,n => [n.title,dayOf(n).slice(5).replace('-','.')],'news-panel','Мэдээ алга.');
+  list('dash-pending',pending,o => [o.name,currency.format(o.total)+' ₮'],'order-panel','Шинэ захиалга байхгүй.');
+}
+
+let feedbackItems = [];
+let feedbackSources = [];
+let feedbackPartial = false;
+function renderFeedback() {
+  if (!adminSignedIn) return;
+  const search = dash('feedback-search').value.trim().toLowerCase();
+  const kind = dash('feedback-type').value;
+  const rows = feedbackItems.filter(row => (!kind || kind === row.kind) &&
+    [row.author,row.title,row.body].some(value => value.toLowerCase().includes(search)));
+  const badge = dash('feedback-count');
+  badge.hidden = false;
+  badge.textContent = feedbackItems.length;
+  const message = rows.length ? 'Нийт ' + rows.length + ' сэтгэгдэл · Шинэ нь эхэнд' :
+    (search || kind ? 'Тохирох сэтгэгдэл олдсонгүй.' : 'Одоогоор сэтгэгдэл алга.');
+  dash('feedback-status').textContent = feedbackPartial ? 'Зарим сэтгэгдлийг ачаалж чадсангүй. Дахин шинэчилнэ үү.' : message;
+  dash('feedback-list').replaceChildren(...rows.map(row => {
+    const card = element('article',undefined,'card admin-item');
+    const header = element('div',undefined,'dash-heading');
+    const time = element('time',dateFormat.format(new Date(row.created)),'muted');
+    time.dateTime = row.created;
+    header.append(element('strong',row.author),time);
+    const type = row.kind === 'product' ? 'Дуран' : 'Зураг';
+    card.append(header,element('h3',type + ' · ' + row.title + (row.hidden ? ' (буулгасан)' : '')),
+      element('p',row.body,'preserve-lines'));
+    const remove = element('button','Устгах','outline delete-button');
+    remove.type = 'button';
+    remove.onclick = async () => {
+      if (!window.confirm(row.author + '-ийн сэтгэгдлийг бүрмөсөн устгах уу?')) return;
+      remove.disabled = true;
+      try {
+        await request('comments/' + (row.kind === 'product' ? 'product' : 'gallery') + '/' + row.id, null, 'DELETE');
+        feedbackItems = feedbackItems.filter(item => item.id !== row.id);
+        renderFeedback();
+      } catch (error) { notice.textContent = error.message; remove.disabled = false; }
+    };
+    card.append(remove);
+    return card;
+  }));
+}
+
+async function loadFeedback() {
+  const refresh = dash('feedback-refresh');
+  if (!adminSignedIn || refresh.disabled) return;
+  const token = sessionToken;
+  refresh.disabled = true;
+  dash('feedback-status').textContent = 'Сэтгэгдлийг ачаалж байна…';
+  try {
+    let rows, partial = false;
+    try {
+      rows = await request('comments');
+    } catch (error) {
+      // Existing servers can still supply public comments until restarted.
+      if (error.status !== 404) throw error;
+      rows = [];
+      const sources = feedbackSources.slice();
+      while (sources.length && token === sessionToken) {
+        await Promise.all(sources.splice(0,4).map(async source => {
+          try {
+            const response = await fetch('/api/' + (source.product ? 'products/' : 'media/') + source.id);
+            if (!response.ok) throw new Error();
+            const detail = await response.json();
+            for (const comment of detail.comments || []) {
+              rows.push({...comment,title:source.title,kind:source.product ? 'product' : 'photo'});
+            }
+          } catch { partial = true; }
+        }));
+      }
+      rows.sort((a,b) => b.created.localeCompare(a.created));
+    }
+    if (token !== sessionToken || !adminSignedIn) return;
+    feedbackPartial = partial;
+    feedbackItems = rows;
+    renderFeedback();
+  } catch (error) {
+    if (token === sessionToken) dash('feedback-status').textContent = error.message;
+  } finally {
+    if (token === sessionToken) refresh.disabled = false;
+  }
+}
+dash('feedback-search').oninput = dash('feedback-type').onchange = renderFeedback;
+dash('feedback-refresh').onclick = loadFeedback;
+
+function astroDiagram(code) {
+ const frame=document.createElement('iframe');
+ frame.title='Бодлогын дүрслэл';
+ frame.setAttribute('sandbox','allow-scripts');
+ frame.referrerPolicy='no-referrer';
+ frame.style.cssText='display:block;width:100%;height:min(60vh,480px);border:0;border-radius:14px;background:white';
+ frame.srcdoc=`<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: https:; frame-src https:; base-uri 'none'; form-action 'none'"><style>body{font:16px system-ui}iframe,img,svg{max-width:100%}</style>`+code;
+ return frame;
+}
+
+const diagramPreview=document.querySelector('#diagramPreview');
+document.querySelector('#tryDiagram').onclick=()=>{
+ const code=problemForm.elements.embed.value.trim();
+ diagramPreview.replaceChildren(code?astroDiagram(code):'Эхлээд код оруулна уу.');
+};
+problemForm.elements.embed.addEventListener('input',()=>diagramPreview.replaceChildren());
+for(const name of ['reset','submit'])problemForm.addEventListener(name,()=>diagramPreview.replaceChildren());

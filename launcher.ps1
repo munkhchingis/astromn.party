@@ -8,7 +8,8 @@ $projectDirectory = $PSScriptRoot
 $httpHandler = New-Object Net.Http.HttpClientHandler
 $httpHandler.UseProxy = $false
 $http = New-Object Net.Http.HttpClient($httpHandler)
-$http.Timeout = [TimeSpan]::FromMilliseconds(800)
+$http.Timeout = [TimeSpan]::FromSeconds(5)
+$script:failures = 0
 $script:probe = $null
 $script:ready = $false
 $script:serverError = $null
@@ -96,20 +97,33 @@ function Stop-OwnedServer {
 
 function Update-Status {
     Update-Health
+    if ($script:retryAt -and (Get-Date) -ge $script:retryAt) {
+        $script:retryAt = $null
+        if (!$script:ready -and !$script:server) { $startButton.PerformClick(); return }
+    }
     $ready = $script:ready
     $owned = $script:server -and !$script:server.HasExited
     $starting = $owned -and !$ready -and $script:deadline -and (Get-Date) -lt $script:deadline
 
     if ($ready) {
         $script:deadline = $null
+        $script:retryAt = $null
+        $script:failures = 0
         $script:holdMessage = $false
         $status.Text = 'Сайт ажиллаж байна.'
         $form.AcceptButton = $openButton
     } elseif ($starting) {
         $status.Text = 'Сайтыг асааж байна…'
     } else {
-        if ($script:server) {
+        if ($owned) {
+            $status.Text = 'Хариу удаж байна. Серверийг дахин шалгаж байна…'
+        } elseif ($script:server) {
             $status.Text = Get-StartupError
+            if ($script:failures -lt 3) {
+                $script:failures++
+                $script:retryAt = (Get-Date).AddSeconds(3 * $script:failures)
+                $status.Text = 'Сервер зогслоо. Дахин асааж байна…'
+            }
             Stop-OwnedServer
             $script:holdMessage = $true
         } elseif (!$script:holdMessage) {
@@ -117,13 +131,14 @@ function Update-Status {
         }
         $form.AcceptButton = $startButton
     }
-    $startButton.Enabled = !$ready -and !$starting
+    $startButton.Enabled = !$ready -and !$owned
     $openButton.Enabled = $ready
     $stopButton.Enabled = [bool]($script:server -and !$script:server.HasExited)
     $adminButton.Enabled = $ready
 }
 
 $startButton.Add_Click({
+    if ($script:retryAt) { $script:failures = 0; $script:retryAt = $null }
     $script:holdMessage = $false
     $nodePath = (Get-Command node.exe -ErrorAction SilentlyContinue).Source
     if (!$nodePath) {
@@ -157,6 +172,7 @@ $startButton.Add_Click({
 $openButton.Add_Click({ Start-Process $url })
 $adminButton.Add_Click({ Start-Process "$url/admin-login" })
 $stopButton.Add_Click({
+    $script:retryAt = $null
     Stop-OwnedServer
     $script:probe = $null
     $script:ready = $false
@@ -170,6 +186,15 @@ $form.Add_FormClosing({
     Stop-OwnedServer
 })
 $form.Add_Shown({
+    if ($env:ASTROMN_RESUME_PID) {
+        $existing = Get-Process -Id ([int]$env:ASTROMN_RESUME_PID) -ErrorAction SilentlyContinue
+        if ($existing -and $existing.ProcessName -eq 'node' -and
+            $existing.StartTime.Ticks.ToString() -eq $env:ASTROMN_RESUME_TICKS -and
+            (Get-NetTCPConnection -LocalPort 4173 -State Listen -OwningProcess $existing.Id -ErrorAction SilentlyContinue)) {
+            $script:server = $existing
+            $script:deadline = (Get-Date).AddSeconds(10)
+        }
+    }
     Update-Status
     $timer.Start()
 })

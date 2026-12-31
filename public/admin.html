@@ -5,20 +5,22 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Админ хэсэг — AstroMN</title>
-  <link rel="stylesheet" href="/style.css?v=29">
-  <script src="/admin.js?v=10" defer></script>
+  <link rel="stylesheet" href="/style.css?v=38">
+  <script src="/admin.js?v=38" defer></script>
 </head>
-<body>
+<body class="admin-shell">
   <header class="top">
     <div class="wrap bar">
       <a class="logo" href="/" aria-label="АСТРО-МАРТ — нүүр хуудас"><img class="logo-bear" src="/assets/logo-bear.svg" width="876" height="601" alt=""><span class="logo-text" aria-hidden="true"><span class="logo-word">АСТРО-<span>МАРТ</span></span></span></a>
-      <a href="/">Сайт руу буцах</a>
+      <input type="search" id="menu-search" aria-label="Цэс хайх" placeholder="Цэс хайх…" hidden>
+      <a href="/">Сайт руу ↗</a>
+      <span id="admin-identity" hidden></span>
+      <button id="logout" class="outline" hidden>Гарах</button>
     </div>
   </header>
   <main class="wrap block admin-page">
     <div class="section-head">
       <h1>Админ хэсэг</h1>
-      <button id="logout" class="outline" hidden>Гарах</button>
     </div>
     <form id="login" class="card admin-login">
       <label for="account">Хэрэглэгч</label>
@@ -26,19 +28,19 @@
         <option value="admin">Үндсэн админ</option>
         <option value="assistant1">Туслах админ 1</option>
         <option value="assistant2">Туслах админ 2</option>
+        <option value="other">Өөр хэрэглэгч</option>
       </select>
+      <label id="custom-login" hidden>Нэвтрэх нэр
+        <input name="username" autocomplete="username" maxlength="32" autocapitalize="none" disabled>
+      </label>
       <label for="password">Админы нууц үг</label>
       <input id="password" type="password" autocomplete="current-password" required maxlength="256">
       <button class="button primary" type="submit">Нэвтрэх</button>
     </form>
     <p id="admin-status" role="status"></p>
-    <div id="daily-visitors" class="card daily-visitors" hidden>
-      <span>Өнөөдрийн зочин</span>
-      <strong id="visit-count">0</strong>
-      <small id="storage-size" class="muted"></small>
-    </div>
     <div id="dashboard" hidden>
       <nav class="admin-menu" aria-label="Админы цэс">
+        <button type="button" data-panel="overview-panel" aria-controls="overview-panel" aria-pressed="false">Хяналтын самбар</button>
         <button type="button" data-panel="media-panel" aria-controls="media-panel" aria-pressed="true">Зураг, видео</button>
         <button type="button" data-panel="free-photo-panel" aria-controls="free-photo-panel" aria-pressed="false">Чөлөөт зураг</button>
         <button type="button" data-panel="news-panel" aria-controls="news-panel" aria-pressed="false">Мэдээ</button>
@@ -48,8 +50,63 @@
         <button type="button" data-panel="problem-panel" aria-controls="problem-panel" aria-pressed="false">Одон орны бодлого</button>
         <button type="button" data-panel="product-panel" aria-controls="product-panel" aria-pressed="false">Дуран</button>
         <button type="button" data-panel="order-panel" aria-controls="order-panel" aria-pressed="false">Захиалга</button>
-        <button type="button" data-panel="comment-panel" aria-controls="comment-panel" aria-pressed="false">Сэтгэгдэл</button>
+        <button type="button" data-panel="comments-panel" aria-controls="comments-panel" aria-pressed="false">Сэтгэгдэл <span id="feedback-count" hidden></span></button>
+        <button type="button" data-panel="users-panel" aria-controls="users-panel" aria-pressed="false">Хэрэглэгчид</button>
+        <p id="menu-empty" hidden>Цэс олдсонгүй</p>
       </nav>
+      <section id="users-panel" hidden aria-labelledby="users-title">
+        <h2 id="users-title">Хэрэглэгчид</h2>
+        <p>Туслах админ хэрэглэгч нэмэхээс бусад бүх үйлдлийг хийх эрхтэй.</p>
+        <form id="create-user" hidden class="card admin-login">
+          <label for="new-account">Нэвтрэх нэр · латин үсэг, тоо, цэг, зураас, доогуур зураас</label>
+          <input id="new-account" required minlength="3" maxlength="32" autocomplete="off" autocapitalize="none">
+          <label for="new-pass">Нууц үг · 10-аас доошгүй тэмдэгт</label>
+          <input id="new-pass" type="password" required minlength="10" maxlength="256" autocomplete="new-password">
+          <label for="repeat-pass">Нууц үг давтах</label>
+          <input id="repeat-pass" type="password" required maxlength="256" autocomplete="new-password">
+          <button type="submit">Хэрэглэгч нэмэх</button>
+          <p role="status" id="user-status"></p>
+        </form>
+        <h3>Шинээр бүртгэсэн туслах админууд</h3>
+        <ul id="user-list"></ul>
+      </section>
+      <section id="comments-panel" aria-labelledby="feedback-title" hidden>
+        <div class="dash-heading">
+          <h2 id="feedback-title">Сэтгэгдэл</h2>
+          <button id="feedback-refresh" class="outline" type="button">Шинэчлэх</button>
+        </div>
+        <div class="order-tools">
+          <input id="feedback-search" type="search" aria-label="Сэтгэгдэл хайх" placeholder="Нэр, гарчиг, сэтгэгдлээр хайх…">
+          <select id="feedback-type" aria-label="Сэтгэгдлийн төрөл">
+            <option value="">Бүгд</option><option value="photo">Зураг</option><option value="product">Дуран</option>
+          </select>
+        </div>
+        <button type="button" id="open-problem-queue" class="outline" hidden>Бодлогын сэтгэгдэл, хариу шалгах ↗</button>
+        <p id="feedback-status" class="muted" role="status"></p>
+        <div id="feedback-list"></div>
+      </section>
+      <section id="overview-panel" hidden aria-labelledby="overview-title">
+        <div class="dash-heading">
+          <div><h2 id="overview-title">Хяналтын самбар</h2><p id="dash-date" class="muted"></p></div>
+          <button type="button" class="button primary" data-open="news-panel">＋ Мэдээ нэмэх</button>
+        </div>
+        <div class="dash-stats">
+          <div id="daily-visitors" hidden><span>Өнөөдрийн зочин</span><strong id="visit-count">0</strong><small id="storage-size"></small></div>
+          <button data-open="order-panel">Шинэ захиалга<strong id="dash-orders"></strong><small id="dash-total"></small></button>
+          <button data-open="product-panel">Бэлэн дуран<strong id="dash-stock"></strong><small id="dash-models"></small></button>
+          <button data-open="news-panel">Нийтэлсэн мэдээ<strong id="dash-news"></strong><small id="dash-today"></small></button>
+        </div>
+        <div class="dash-grid">
+          <article class="dash-chart">
+            <div class="dash-heading"><h3>Сүүлийн 7 хоног</h3><span class="dash-key">Мэдээ <i></i> Захиалга</span></div>
+            <div id="dash-days"></div>
+          </article>
+          <article><h3>Захиалгын төлөв</h3><div id="dash-progress"></div></article>
+          <article><h3>Дурангийн үлдэгдэл</h3><div id="dash-inventory"></div></article>
+          <article><h3>Сүүлийн мэдээ</h3><div id="dash-headlines"></div></article>
+          <article><h3>Хүлээгдэж буй захиалга</h3><div id="dash-pending"></div></article>
+        </div>
+      </section>
       <section id="hero-panel" aria-labelledby="hero-editor-title" hidden>
         <h2 id="hero-editor-title">Нүүр видео</h2>
         <form id="hero-editor" class="card admin-editor">
@@ -82,7 +139,12 @@
       </section>
       <section id="order-panel" aria-labelledby="order-title" hidden>
         <h2 id="order-title">Захиалга</h2>
-        <div id="orders" class="admin-list"></div>
+        <div class="order-tools">
+          <input type="search" id="order-search" placeholder="Нэр, утас, дурангаар хайх…" aria-label="Захиалга хайх">
+          <select id="order-filter" aria-label="Төлөв шүүх"><option value="">Бүх төлөв</option></select>
+          <button class="outline" id="order-view" type="button">Жагсаалтаар харах</button>
+        </div>
+        <div id="orders"></div>
       </section>
       <section id="media-panel" aria-labelledby="media-title">
         <h2 id="media-title">Зураг, видео</h2>
@@ -145,6 +207,22 @@
       </section>
       <section id="problem-panel" aria-labelledby="problem-title" hidden>
         <h2 id="problem-title">Одон орны бодлого</h2>
+        <p class="muted">Автоматаар долоо хоногт 2 бодлого нийтэлнэ. Даваа, Пүрэв гарагт Улаанбаатарын цагаар 03:00-д.</p>
+        <div id="problem-queue" class="card" hidden>
+          <div class="dash-heading">
+            <h3>Сурагчдын сэтгэгдэл, хариу</h3>
+            <strong id="queue-count" class="muted"></strong>
+            <button type="button" id="queue-refresh" class="outline">Шинэчлэх</button>
+          </div>
+          <p class="muted">Шинээр ирсэн бичвэрийг шалгаж зөвшөөрнө үү. Сэтгэгдэлд зөв хариу, хувийн мэдээлэл байгаа эсэхийг нягтлаарай. Зөвшөөрсөн сурагчийн хариу тухайн бодлогын хариуг нээсний дараа харагдана.</p>
+          <div class="queue-filters">
+            <select id="problem-topic" aria-label="Бодлогоор шүүх"><option value="">Бүх бодлого</option></select>
+            <select id="problem-kind" aria-label="Бичвэрийн төрлөөр шүүх"><option value="">Сэтгэгдэл, хариу</option><option value="comment">Сэтгэгдэл</option><option value="answer">Хариу</option></select>
+            <select id="problem-status" aria-label="Хяналтын төлвөөр шүүх"><option value="pending">Шалгаагүй</option><option value="approved">Зөвшөөрсөн</option><option value="hidden">Нуусан</option><option value="">Бүх төлөв</option></select>
+          </div>
+          <p id="moderation-notice" role="status"></p>
+          <div id="queue-items"></div>
+        </div>
         <form id="problem-editor" class="card admin-editor">
           <h3 id="problem-editor-title">Бодлого нэмэх</h3>
           <label>Бодлогын нэр <input name="title" required maxlength="120"></label>
@@ -157,14 +235,31 @@
             </select>
           </label>
           <label>Бодлогын өгөгдөл <textarea name="statement" required rows="4"></textarea></label>
+          <label id="public-guide-label">Сурагчдад өгөх заавар (заавал биш)
+            <textarea name="guideText" maxlength="5000" rows="4" placeholder="Эхлээд юу ажиглах, дараа нь юуг тэмдэглэхийг алхам бүрээр бичээрэй."></textarea>
+            <small class="muted">Энэ заавар бодлоготой хамт шууд харагдана. Зөв хариу болон бүрэн бодолтыг доорх хэсэгт тусад нь бичнэ үү.</small>
+          </label>
           <label>Хариу (заавал биш) <input name="answer" maxlength="200"></label>
-          <label>Бодолтын тайлбар (заавал биш) <textarea name="explanation" rows="6"></textarea></label>
+          <div class="problem-review">
+            <div id="suggested-solution" hidden>
+              <strong>Санал болгосон бодолт</strong>
+              <p class="preserve-lines" id="solution-text"></p>
+            </div>
+            <label>Админы тайлбар <textarea name="explanation" rows="4" placeholder="Бодолтыг өөрийн үгээр тайлбарлана уу."></textarea></label>
+            <label class="advice-clear"><input type="checkbox" name="answerApproved" value="1"> Хариуг нийтлэхийг зөвшөөрөх</label>
+            <p class="muted">Өөрийн тайлбарыг бичих эсвэл зөвшөөрөл өгөхөд хариу нээгдэнэ. Хариуг буцааж нуухын тулд тайлбарыг арилгаж, зөвшөөрлийг цуцлаад хадгална уу.</p>
+            <p id="solution-effect" aria-live="polite"></p>
+          </div>
           <label>Бодлогын зураг <input name="image" type="file" accept="image/jpeg,image/png,image/webp"></label>
           <label class="advice-clear" hidden><input name="removeImage" type="checkbox"> Хадгалсан зургийг хасах</label>
           <label>Тайлбар видео <input name="video" type="file" accept="video/mp4,video/webm"></label>
           <label>Эсвэл видеоны холбоос <input name="videoUrl" type="url" maxlength="500"></label>
           <label class="advice-clear" hidden><input name="removeVideo" type="checkbox"> Хадгалсан видеог хасах</label>
           <p class="muted">Зураг болон видео тус бүр 50 МБ хүртэл.</p>
+          <label><span id="diagram-label">HTML дүрслэл · Хариутай хамт харагдана</span><textarea name="embed" maxlength="120000" rows="7" spellcheck="false" placeholder="HTML, SVG, дотоод CSS, JavaScript эсвэл HTTPS iframe код"></textarea></label>
+          <p class="muted">Зөвхөн итгэлтэй эх сурвалжийн код оруулна уу. Гадаад скрипт болон зарим сайтын iframe ажиллахгүй.</p>
+          <button type="button" class="outline" id="tryDiagram">Дүрслэл шалгах</button>
+          <div id="diagramPreview"></div>
           <div id="problem-audio"></div>
           <label class="advice-clear" hidden><input name="removeAudio" type="checkbox"> Хадгалсан аудио тайлбарыг хасах</label>
           <div class="admin-actions">
@@ -173,10 +268,19 @@
           </div>
           <p role="status"></p>
         </form>
+        <h3 class="admin-list-title">Нийтэлсэн бодлогууд</h3>
+        <p class="muted">Өмнөх бодлогыг устгахын оронд архивлаарай. Архивт байгаа бодлого, хэлэлцүүлгийг сурагчид үргэлжлүүлэн үзэж болно. Нийтэд харагдуулахгүй бол «Буулгах» дарна уу.</p>
         <div id="admin-problems" class="admin-list"></div>
       </section>
       <section id="ad-panel" aria-labelledby="ad-title" hidden>
         <h2 id="ad-title">Рекламны зай</h2>
+        <div class="card ad-visibility">
+          <div><strong>Рекламын хэсэг</strong>
+            <p id="ads-state" class="muted" role="status"></p>
+            <small>Хоёр байршлыг хамтад нь нууна. Рекламын файл, мэдээлэл хадгалагдана.</small>
+          </div>
+          <button class="outline" id="ads-switch" type="button" disabled>Төлөв уншиж байна…</button>
+        </div>
         <form id="ad-editor" class="card admin-editor">
           <label>Байршил
             <select name="slot">
@@ -208,6 +312,8 @@
           <h3 id="product-editor-title">Дуран нэмэх</h3>
           <label>Дурангийн нэр <input name="name" required maxlength="100"></label>
           <label>Тайлбар <textarea name="description" required rows="3"></textarea></label>
+          <label>Бэлэн нөөц (ш)<input name="stock" type="number" min="0" max="999999999" step="1" placeholder="Нөөц лавлах"></label>
+          <p class="muted">0 бол зарагдаж дууссан гэж харагдана. Захиалга баталгаажих бүрд үлдэгдлийг шинэчилнэ үү.</p>
           <label>Үнэ (₮) <input name="price" type="number" required min="1" max="999999999" step="1"></label>
           <label>Дурангийн YouTube холбоос <input name="youtube" type="url" inputmode="url" maxlength="500"></label>
           <label>Дурангийн зургууд <input name="images" type="file" accept="image/jpeg,image/png,image/webp" multiple required></label>
@@ -224,11 +330,7 @@
         </form>
         <div id="admin-products" class="admin-list"></div>
       </section>
-      <section id="comment-panel" aria-labelledby="comment-title" hidden>
-        <h2 id="comment-title">Сэтгэгдэл</h2>
-        <p class="muted">Дуран болон галерейн зураг дээр үлдээсэн сэтгэгдэл. Шинэ нь эхэндээ.</p>
-        <div id="admin-comments" class="admin-list"></div>
-      </section>
+
     </div>
   </main>
   <template id="gallery-audio-field">

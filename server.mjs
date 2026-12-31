@@ -1,3 +1,6 @@
+import { problemGuide, detailedSolution } from './lib/problem-guides.mjs';
+import { buildProblem, topics } from './lib/problem-bank.mjs';
+import { plan } from './lib/problem-schedule.mjs';
 import { getLiveStreams } from './lib/live-streams.mjs';
 import { sourceNewsMedia } from './lib/news-media.mjs';
 import { createServer } from 'node:http';
@@ -26,6 +29,9 @@ database.exec(`
   PRAGMA busy_timeout = 3000;
   PRAGMA journal_mode = WAL;
   BEGIN IMMEDIATE;
+  CREATE TABLE IF NOT EXISTS assistant_users (
+    account TEXT PRIMARY KEY, salt BLOB NOT NULL, hash BLOB NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS media (
     id TEXT PRIMARY KEY, title TEXT NOT NULL, author TEXT NOT NULL,
     type TEXT NOT NULL, mime TEXT NOT NULL, contents BLOB NOT NULL
@@ -68,6 +74,11 @@ database.exec(`
   CREATE TABLE IF NOT EXISTS news (
     id TEXT PRIMARY KEY, title TEXT NOT NULL, summary TEXT NOT NULL,
     body TEXT NOT NULL, source TEXT NOT NULL, created TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS problem_publications (
+    week TEXT NOT NULL,slot INTEGER NOT NULL CHECK(slot IN (1,2)),exercise INTEGER NOT NULL UNIQUE,
+    problem_id TEXT NOT NULL UNIQUE,source TEXT NOT NULL DEFAULT '',created TEXT NOT NULL,
+    PRIMARY KEY(week,slot)
   );
   CREATE TABLE IF NOT EXISTS problems (
     id TEXT PRIMARY KEY, title TEXT NOT NULL, level TEXT NOT NULL DEFAULT '',
@@ -118,6 +129,12 @@ database.exec(`
   END;
 `);
 for (const [table, column, definition] of [
+  ['problems', 'archived', 'INTEGER NOT NULL DEFAULT 0'],
+  ['problems', 'guide_text', "TEXT NOT NULL DEFAULT ''"],
+  ['problems', 'automated', 'INTEGER NOT NULL DEFAULT 0'],
+  ['problems', 'answer_approved', 'INTEGER NOT NULL DEFAULT 0'],
+  ['problems', 'proposed_explanation', "TEXT NOT NULL DEFAULT ''"],
+  ['problems', 'embed', "TEXT NOT NULL DEFAULT ''"],
   ['media', 'hidden', 'INTEGER NOT NULL DEFAULT 0'],
   ['media', 'free_photo', 'INTEGER NOT NULL DEFAULT 0'],
   ['media', 'description', "TEXT NOT NULL DEFAULT ''"],
@@ -135,6 +152,7 @@ for (const [table, column, definition] of [
   ['media', 'captured_date', "TEXT NOT NULL DEFAULT ''"],
   ['media', 'bortle', "TEXT NOT NULL DEFAULT ''"],
   ['orders', 'status', "TEXT NOT NULL DEFAULT 'new'"],
+  ['products', 'stock', 'INTEGER'],
   ['products', 'cover_id', 'TEXT'],
   ['products', 'hidden', 'INTEGER NOT NULL DEFAULT 0'],
   ['products', 'youtube_id', 'TEXT'],
@@ -148,6 +166,26 @@ for (const [table, column, definition] of [
     database.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + column + ' ' + definition);
   }
 }
+database.exec(`
+  CREATE TABLE IF NOT EXISTS problem_discussion (
+    id TEXT PRIMARY KEY,problem_id TEXT NOT NULL,parent_id TEXT,
+    kind TEXT NOT NULL CHECK(kind IN ('comment','answer')),
+    author TEXT NOT NULL,body TEXT NOT NULL,created TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','hidden')),
+    CHECK(parent_id IS NULL OR kind='comment')
+  );
+  CREATE INDEX IF NOT EXISTS problem_discussion_lookup ON problem_discussion(problem_id,status,created);
+  CREATE INDEX IF NOT EXISTS problem_discussion_parent ON problem_discussion(parent_id);
+  CREATE TRIGGER IF NOT EXISTS cleanup_problem_discussion AFTER DELETE ON problems BEGIN
+    DELETE FROM problem_discussion WHERE problem_id=OLD.id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS cleanup_problem_replies AFTER DELETE ON problem_discussion WHEN OLD.parent_id IS NULL BEGIN
+    DELETE FROM problem_discussion WHERE parent_id=OLD.id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS archive_prior_problems AFTER INSERT ON problems WHEN NEW.hidden=0 BEGIN
+    UPDATE problems SET archived=1 WHERE id<>NEW.id AND hidden=0 AND archived=0;
+  END;
+`);
 if (database.prepare("SELECT sql FROM sqlite_schema WHERE name = 'advertisement'").get().sql.includes('CHECK (id = 1)')) {
   database.exec(`
     DROP TRIGGER remove_ad_attachments;
@@ -467,6 +505,7 @@ const publicFiles = {
   '/assets/logo-mark.svg':['assets/logo-mark.svg','image/svg+xml'],
   '/assets/logo-bear.svg':['assets/logo-bear.svg','image/svg+xml'],
   '/assets/logo-bear-hat.svg':['assets/logo-bear-hat.svg','image/svg+xml'],
+  '/assets/astro-mart.png':['assets/astro-mart.png','image/png'],
   '/admin-login':['admin.html','text/html; charset=utf-8'],
   '/admin.js':['admin.js','text/javascript; charset=utf-8'],
   '/video.mp4':['video.mp4','video/mp4'],
@@ -498,6 +537,10 @@ function mediaEntry({id, title, author, type, youtube_id}) {
 
 function galleryEntry(row, type = row.type) {
   const entry = {...mediaEntry(row), location:row.location || '', bortle:row.bortle || ''};
+  if (type === 'image') {
+    const chars = Array.from(row.excerpt || '');
+    entry.excerpt = chars.length > 160 ? chars.slice(0, 160).join('').trimEnd() + '…' : row.excerpt || '';
+  }
   if (row.type === type) return entry;
   const {imageSrc,video} = attachmentInfo('gallery', row.id);
   if (type === 'image') return {...entry,type,src:imageSrc,youtubeId:null};
@@ -508,9 +551,76 @@ function newsEntry(item) {
   return {...item, ...attachmentInfo('news', item.id)};
 }
 
-function problemEntry(item) {
-  return {...item, ...attachmentInfo('problem', item.id)};
+function approval(value) {
+  if (value === '1' || value === true || value === 1) return 1;
+  if (value == null || value === false || value === 0 || value === '0') return 0;
+  fail(400,'Хариу нийтлэх сонголт буруу.');
 }
+
+function solutionVisible(item) {
+  return Boolean(item.answer_approved || item.explanation.trim());
+}
+
+function problemEntry(item, owner=false) {
+  const {id,title,level,statement,hidden,created}=item;
+  const automated=Boolean(item.automated);
+  const exercise=automated ? database.prepare('SELECT exercise FROM problem_publications WHERE problem_id=?').get(id)?.exercise ?? null : null;
+  const guide=problemGuide(exercise);
+  const answerVisible=solutionVisible(item);
+  const show=owner || answerVisible;
+  const files=attachmentInfo('problem',id);
+  if (!show) Object.assign(files,{video:null,videoUrl:'',audioSrc:''});
+  const result={
+    id,title,level,statement,hidden,created,automated,answerVisible,...files,
+    archived:Boolean(item.archived),guide,guideText:item.guide_text||'',
+    embed:automated || show ? item.embed : '',
+    answer:show ? item.answer : '',
+    explanation:owner ? item.explanation : (answerVisible ? (item.explanation || item.proposed_explanation) : '')
+  };
+  const method=(show && item.proposed_explanation) ? detailedSolution(exercise) : '';
+  if(!owner && answerVisible && method && !item.explanation)
+    result.explanation=[method,result.explanation].filter(Boolean).join('\n\n');
+  if(owner) Object.assign(result,{detailedSolution:method,answerApproved:Boolean(item.answer_approved),proposedExplanation:item.proposed_explanation || ''});
+  return result;
+}
+
+function verifyPublisher(request) {
+  // Only the local scheduled workflow is allowed here, never the public tunnel.
+  const h=request.headers;
+  if(!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(request.socket.remoteAddress) ||
+     h.host!=='127.0.0.1:'+request.socket.localPort || h.origin || h.forwarded || h['cf-connecting-ip'] ||
+     h['x-forwarded-for'] || h['x-forwarded-host'] || h['cf-ray']) fail(403,'Хандалт хаалттай.');
+  const match=/^Bearer (astromn_problems_[a-f0-9]{64})$/.exec(h.authorization || '');
+  if(!match) fail(401,'Бодлого нийтлэх эрх шаардлагатай.');
+  let stored='';
+  try {stored=readFileSync(resolve(data,'problem-publisher.sha256'),'utf8').trim()}
+  catch(e){if(e.code!=='ENOENT')throw e;}
+  if(!/^[a-f0-9]{64}$/.test(stored) || !timingSafeEqual(createHash('sha256').update(match[1]).digest(),Buffer.from(stored,'hex')))
+    fail(403,'Бодлого нийтлэх эрхгүй.');
+}
+
+async function scheduledProblem(request,response) {
+  verifyPublisher(request);
+  const body=await readJson(request,16384);
+  if (!body || typeof body!=='object' || Array.isArray(body) ||
+      Object.keys(body).some(k=>k!=='sources') || !Array.isArray(body.sources ?? []))
+    fail(400,'Сэдвийн жагсаалт буруу.');
+  const result=withTransaction(()=>{
+    const now=new Date();
+    const {week,due,posted,slot,index,topic,source}=plan(database,now,body.sources||[],topics);
+    if(!slot)return {published:false,week,due,posted};
+    const generated=readProblemFields(buildProblem(index,topic));
+    if(!generated.answer || !generated.explanation || !generated.embed) fail(500,'Бодлого дутуу байна.');
+    const id=randomUUID(),created=now.toISOString();
+    database.prepare(`INSERT INTO problems (id,title,level,statement,answer,explanation,proposed_explanation,embed,created,hidden,automated,answer_approved)
+      VALUES (?,?,?,?,?,'',?,?,?,0,1,0)`).run(id,generated.title,generated.level,generated.statement,generated.answer,generated.explanation,generated.embed,created);
+    database.prepare('INSERT INTO problem_publications(week,slot,exercise,problem_id,source,created) VALUES(?,?,?,?,?,?)')
+      .run(week,slot,index,id,source,created);
+    return {published:true,week,slot,id,title:generated.title,answerVisible:false};
+  });
+  return json(response,result.published?201:200,result);
+}
+
 
 const problemLevels = new Set(['Анхан', 'Дунд', 'Ахисан']);
 
@@ -522,6 +632,7 @@ function readProblemFields(input) {
     level,
     statement:requireText(input?.statement, Infinity, 'Бодлогын өгөгдөл'),
     answer:optionalText(input?.answer, 200, 'Хариу'),
+    embed:optionalText(input?.embed, 120000, 'HTML дүрслэл'),
     explanation:optionalText(input?.explanation, Infinity, 'Бодолтын тайлбар'),
   };
 }
@@ -566,7 +677,12 @@ async function serveGalleryPreview(request, response, id) {
   }, '"p-' + id + '-' + preview.length + '"');
 }
 
+function adsEnabled() {
+  return !database.prepare("SELECT 1 FROM site_settings WHERE key = 'ads_disabled'").get();
+}
+
 function getAd(includeHidden = false, slot = 1) {
+  if (!includeHidden && !adsEnabled()) return null;
   const ad = database.prepare('SELECT title,body,link,hidden FROM advertisement WHERE id = ? AND (hidden = 0 OR ?)')
     .get(slot, Number(includeHidden));
   if (!ad) return null;
@@ -734,7 +850,10 @@ function serveAttachment(request, response, section, owner, kind) {
   const visible = {
     gallery:() => database.prepare('SELECT 1 FROM media WHERE id = ? AND hidden = 0').get(owner),
     news:() => database.prepare('SELECT 1 FROM news WHERE id = ? AND hidden = 0').get(owner),
-    problem:() => database.prepare('SELECT 1 FROM problems WHERE id = ? AND hidden = 0').get(owner),
+    problem:() => {
+      const item=database.prepare('SELECT answer_approved,explanation FROM problems WHERE id = ? AND hidden = 0').get(owner);
+      return item && (kind==='image' || solutionVisible(item));
+    },
     advice:() => advice.has(owner),
     ad:() => (owner === '1' || owner === '2') && getAd(false, Number(owner)),
   };
@@ -750,17 +869,17 @@ function serveAttachment(request, response, section, owner, kind) {
   });
 }
 
-function productEntry({id, name, description, price, cover_id, hidden}) {
-  return {id, name, description, price, hidden:Boolean(hidden), coverId:cover_id, image:cover_id ? '/product-images/' + id : null};
+function productEntry({id, name, description, price, stock, cover_id, hidden}) {
+  return {id, name, description, price, stock, hidden:Boolean(hidden), coverId:cover_id, image:cover_id ? '/product-images/' + id : null};
 }
 
 function listProducts(includeHidden = false) {
-  return database.prepare('SELECT id,name,description,price,cover_id,hidden FROM products WHERE hidden = 0 OR ? ORDER BY rowid')
+  return database.prepare('SELECT id,name,description,price,stock,cover_id,hidden FROM products WHERE hidden = 0 OR ? ORDER BY rowid')
     .all(Number(includeHidden)).map(productEntry);
 }
 
 function getProduct(id, includeHidden = false) {
-  const item = database.prepare('SELECT id,name,description,price,cover_id,hidden,youtube_id FROM products WHERE id = ? AND (hidden = 0 OR ?)')
+  const item = database.prepare('SELECT id,name,description,price,stock,cover_id,hidden,youtube_id FROM products WHERE id = ? AND (hidden = 0 OR ?)')
     .get(id, Number(includeHidden));
   if (!item) fail(404, 'Дуран олдсонгүй.');
   const images = database.prepare(`
@@ -810,31 +929,15 @@ async function handleRequest(request, response) {
       const origin = request.headers.origin;
       if (origin && new URL(origin).host !== request.headers.host) fail(403, 'Хүсэлтийг энэ сайтаас илгээнэ үү.');
     }
+    const discussion=/^\/api\/problems\/([0-9a-f-]{36})\/discussion$/.exec(path);
+    if(discussion)return await discussProblem(request,response,discussion[1]);
+    if (method==='POST' && path==='/api/automation/problems') return await scheduledProblem(request,response);
     if (path.startsWith('/api/admin/')) return await handleAdmin(request, response, path);
     if (method === 'POST') {
       if (path === '/api/shared-videos') {
-        const uploader = uploaderId(request, response);
-        const quotaExceeded = () => fail(413, 'Таны видео илгээх эрх (500 МБ) дууссан байна.');
-        const declared = Number(request.headers['content-length']) || 0;
-        if (uploadedBytes(uploader) + Math.min(declared, maxMediaBytes) > maxVisitorUploadBytes) {
-          request.resume();
-          quotaExceeded();
-        }
-        const form = await readForm(request, maxMediaBytes);
-        const title = requireText(form.get('title'), 80, 'Видеоны нэр');
-        const video = await readAttachment(form, 'video');
-        if (!video) fail(400, 'Видео файл сонгоно уу.');
-        const id = randomUUID();
-        // The quota check is repeated inside the INSERT so parallel uploads cannot overshoot it.
-        const saved = database.prepare(`
-          INSERT INTO shared_videos (id,title,mime,contents,uploader,created)
-          SELECT ?, ?, ?, ?, ?, ?
-          WHERE (SELECT COALESCE(SUM(length(contents)), 0) FROM shared_videos WHERE uploader = ?) + ? <= ?
-        `).run(id, title, video.mime, video.bytes, uploader, new Date().toISOString(),
-          uploader, video.bytes.length, maxVisitorUploadBytes);
-        if (!saved.changes) quotaExceeded();
-        return json(response, 201, {id,title,src:'/shared-video/' + id,
-          remainingBytes:maxVisitorUploadBytes - uploadedBytes(uploader)});
+        request.resume();
+        response.setHeader('Allow', 'GET');
+        return json(response, 405, {error:'Видео файлыг зөвхөн админ нийтэлнэ.'});
       }
       if (path === '/api/media') {
         response.setHeader('Allow', 'GET');
@@ -881,12 +984,13 @@ async function handleRequest(request, response) {
       const news = database.prepare('SELECT * FROM news WHERE hidden = 0 ORDER BY rowid DESC LIMIT 50').all();
       return json(response, 200, news.map(newsEntry));
     }
+    if (method === 'GET' && path === '/api/ads') return json(response, 200, [getAd(), getAd(false, 2)]);
     if (method === 'GET' && path === '/api/ad') return json(response, 200, getAd());
     if (method === 'GET' && path === '/api/ad/2') return json(response, 200, getAd(false, 2));
     if (method === 'GET' && path === '/api/advice') return json(response, 200, adviceList());
     if (method === 'GET' && path === '/api/problems') {
       const rows = database.prepare('SELECT * FROM problems WHERE hidden = 0 ORDER BY rowid DESC').all();
-      return json(response, 200, rows.map(problemEntry));
+      return json(response, 200, rows.map(item=>problemEntry(item)));
     }
     const adviceArticle = /^\/api\/advice\/([a-z-]+)$/.exec(path);
     if (method === 'GET' && adviceArticle) {
@@ -906,7 +1010,7 @@ async function handleRequest(request, response) {
     }
     if (method === 'GET' && path === '/api/media') {
       const byType = database.prepare(`
-        SELECT id,title,author,type,youtube_id,location,bortle FROM media
+        SELECT id,title,author,type,youtube_id,location,bortle,substr(description,1,161) AS excerpt FROM media
         WHERE hidden = 0 AND free_photo = 0 AND (type = ? OR EXISTS (
           SELECT 1 FROM attachments WHERE section = 'gallery' AND owner = media.id AND kind = ?
         )) ORDER BY rowid DESC LIMIT 60
@@ -1013,21 +1117,6 @@ async function handleRequest(request, response) {
   }
 }
 
-function assistantAllowed(method, path) {
-  if (method === 'GET' && path === '/api/admin/dashboard') return true;
-  if (method === 'POST' && ['/api/admin/media', '/api/admin/free-photos', '/api/admin/news', '/api/admin/problems'].includes(path)) {
-    return true;
-  }
-  if (method === 'PATCH' && (
-    /^\/api\/admin\/advice\/[a-z-]+$/.test(path) ||
-    /^\/api\/admin\/news\/[0-9a-f-]{36}$/.test(path) ||
-    /^\/api\/admin\/problems\/[0-9a-f-]{36}$/.test(path)
-  )) {
-    return true;
-  }
-  return false;
-}
-
 async function handleAdmin(request, response, path) {
   if (request.method === 'POST' && path === '/api/admin/login') {
     return await signIn(request, response);
@@ -1049,26 +1138,54 @@ async function handleAdmin(request, response, path) {
     sessions.delete(token);
     fail(401, 'Админ хэсэгт дахин нэвтэрнэ үү.');
   }
+  if(path.startsWith('/api/admin/problem-discussion'))return await moderateProblem(request,response,path,session);
   if (request.method === 'POST' && path === '/api/admin/logout') {
     sessions.delete(token);
     return json(response, 200, {signedOut:true});
   }
-  const isMainAdmin = session.account === 'admin';
-  if (!isMainAdmin && !assistantAllowed(request.method, path)) {
-    fail(403, 'Туслах админ энэ хэсэгт хандах эрхгүй байна.');
+  if (path === '/api/admin/users') {
+    if (request.method !== 'GET' && session.account !== 'admin') fail(403, 'Зөвхөн үндсэн админ хэрэглэгч нэмэх эрхтэй.');
+    if (request.method === 'GET') {
+      return json(response, 200, database.prepare('SELECT account FROM assistant_users ORDER BY account').all());
+    }
+    if (request.method === 'POST') {
+      const {account, password} = await readJson(request, 8192) || {};
+      if (typeof account !== 'string' || !/^[a-z0-9][a-z0-9._-]{2,31}$/.test(account)) {
+        fail(400, 'Нэвтрэх нэрийг жижиг латин үсэг эсвэл тоогоор эхлүүлж, 3–32 тэмдэгт оруулна уу.');
+      }
+      if (account === 'admin' || assistantPasswords.has(account)) fail(409, 'Энэ нэр бүртгэлтэй байна.');
+      if (typeof password !== 'string' || password.trim().length < 10 || password.length > 256) {
+        fail(400, 'Нууц үг 10–256 тэмдэгттэй байна.');
+      }
+      const salt = randomBytes(16);
+      const hash = await scryptAsync(password, salt, 32);
+      const result = database.prepare('INSERT INTO assistant_users VALUES (?,?,?) ON CONFLICT(account) DO NOTHING').run(account,salt,hash);
+      if (!result.changes) fail(409, 'Энэ нэр бүртгэлтэй байна.');
+      return json(response, 201, {account});
+    }
   }
   if (request.method === 'GET' && path === '/api/admin/visits') return json(response, 200, todayVisits());
+  if (request.method === 'GET' && path === '/api/admin/comments') {
+    const comments = database.prepare(`
+      SELECT c.id AS id, c.author, c.body, c.created AS created, 'photo' AS kind, m.hidden,
+        COALESCE(m.title, CASE c.photo_id WHEN 'sample-moon' THEN 'Сарны гадарга'
+          WHEN 'sample-nebula' THEN 'Мананцар' ELSE 'Зураг' END) AS title
+      FROM gallery_comments c LEFT JOIN media m ON m.id = c.photo_id
+      UNION ALL
+      SELECT c.id, c.author, c.body, c.created, 'product', p.hidden, p.name
+      FROM product_comments c JOIN products p ON p.id = c.product_id
+      ORDER BY created DESC, id DESC
+    `).all();
+    return json(response, 200, comments);
+  }
 
   if (request.method === 'GET' && path === '/api/admin/dashboard') {
     const news = database.prepare('SELECT * FROM news ORDER BY rowid DESC').all().map(newsEntry);
-    const problems = database.prepare('SELECT * FROM problems ORDER BY rowid DESC').all().map(problemEntry);
+    const problems = database.prepare('SELECT * FROM problems ORDER BY rowid DESC').all().map(item=>problemEntry(item,session.account==='admin'));
     const tips = adviceList().map(({id, title}) => ({id,title,...getAdviceMedia(id)}));
     const freePhotos = database.prepare(`
       SELECT id,title,author,type,hidden FROM media WHERE free_photo = 1 ORDER BY rowid DESC
     `).all().map((row) => ({...row, ...mediaEntry(row)}));
-    if (!isMainAdmin) {
-      return json(response, 200, {freePhotos, news, problems, advice:tips});
-    }
     const orders = database.prepare('SELECT * FROM orders ORDER BY rowid DESC').all()
       .map((order) => ({...order, items:JSON.parse(order.items)}));
     const media = database.prepare(`
@@ -1077,7 +1194,7 @@ async function handleAdmin(request, response, path) {
         telescope,camera,mount,filters,exposure,location,captured_date AS capturedDate,bortle
       FROM media WHERE free_photo = 0 ORDER BY rowid DESC
     `).all().map((row) => ({...row, ...mediaEntry(row), ...attachmentInfo('gallery', row.id)}));
-    return json(response, 200, {orders, media, freePhotos, news, problems, products:listProducts(true), ad:getAd(true), secondAd:getAd(true, 2), advice:tips, visits:todayVisits(), comments:listComments(), storageBytes:databaseBytes()});
+    return json(response, 200, {orders, media, freePhotos, news, problems, problemDiscussion:session.account==='admin'?discussionQueue():[], products:listProducts(true), ad:getAd(true), secondAd:getAd(true, 2), adsEnabled:adsEnabled(), advice:tips, visits:todayVisits(), comments:listComments(), storageBytes:databaseBytes()});
   }
   const comment = /^\/api\/admin\/comments\/(product|gallery)\/([0-9a-f-]{36})$/.exec(path);
   if (request.method === 'DELETE' && comment) {
@@ -1121,7 +1238,6 @@ async function handleAdmin(request, response, path) {
   if (news && request.method === 'PATCH') {
     const {input,image,video,audio} = await readNewsInput(request);
     if (typeof input?.hidden === 'boolean') {
-      if (!isMainAdmin) fail(403, 'Зөвхөн үндсэн админ мэдээг буулгах эсвэл сэргээх эрхтэй.');
       database.prepare('UPDATE news SET hidden = ? WHERE id = ?').run(Number(input.hidden), news[1]);
     } else {
       withTransaction(() => {
@@ -1144,19 +1260,33 @@ async function handleAdmin(request, response, path) {
     if (!database.prepare('DELETE FROM news WHERE id = ?').run(news[1]).changes) fail(404, 'Мэдээ олдсонгүй.');
     return json(response, 200, {deleted:true});
   }
-  if (request.method === 'POST' && path === '/api/admin/problems') return await publishProblem(request, response);
+  if (request.method === 'POST' && path === '/api/admin/problems') return await publishProblem(request, response, session.account==='admin');
   const problem = /^\/api\/admin\/problems\/([0-9a-f-]{36})$/.exec(path);
   if (problem && request.method === 'PATCH') {
     const {input,image,video,audio} = await readNewsInput(request);
-    if (typeof input?.hidden === 'boolean') {
-      if (!isMainAdmin) fail(403, 'Зөвхөн үндсэн админ бодлогыг буулгах эсвэл сэргээх эрхтэй.');
+    if (typeof input?.archived === 'boolean') {
+      if(session.account!=='admin')fail(403,'Зөвхөн үндсэн админ архив өөрчилнө.');
+      database.prepare('UPDATE problems SET archived=? WHERE id=?').run(Number(input.archived),problem[1]);
+    } else if (typeof input?.hidden === 'boolean') {
       database.prepare('UPDATE problems SET hidden = ? WHERE id = ?').run(Number(input.hidden), problem[1]);
     } else {
       const fields = readProblemFields(input);
       withTransaction(() => {
+        const old=database.prepare('SELECT * FROM problems WHERE id=?').get(problem[1]);
+        if(!old) fail(404,'Бодлого олдсонгүй.');
+        const approved=approval(input.answerApproved);
+        if(session.account!=='admin'){
+          if(approved || fields.explanation || old.automated || solutionVisible(old))
+            fail(403,'Зөвхөн үндсэн админ тайлбар бичиж, хариу нийтэлнэ.');
+          if(old.answer && !fields.answer) fields.answer=old.answer;
+          if(old.embed && !fields.embed) fields.embed=old.embed;
+        }
+        const guideText=session.account==='admin' && Object.hasOwn(input,'guideText')
+          ? optionalText(input.guideText,5000,'Нэмэлт заавар') : old.guide_text;
+        const proposal=old.answer===fields.answer ? old.proposed_explanation : '';
         const changed = database.prepare(
-          'UPDATE problems SET title = ?, level = ?, statement = ?, answer = ?, explanation = ? WHERE id = ?'
-        ).run(fields.title, fields.level, fields.statement, fields.answer, fields.explanation, problem[1]);
+          'UPDATE problems SET title = ?, level = ?, statement = ?, answer = ?, explanation = ?, embed = ?, answer_approved=?,proposed_explanation=?,guide_text=? WHERE id = ?'
+        ).run(fields.title, fields.level, fields.statement, fields.answer, fields.explanation, old.automated?old.embed:fields.embed,approved,proposal,guideText,problem[1]);
         if (!changed.changes) fail(404, 'Бодлого олдсонгүй.');
         saveAttachment('problem', problem[1], 'image', image, input.removeImage === 'on');
         saveAttachment('problem', problem[1], 'video', video, input.removeVideo === 'on');
@@ -1165,11 +1295,19 @@ async function handleAdmin(request, response, path) {
     }
     const item = database.prepare('SELECT * FROM problems WHERE id = ?').get(problem[1]);
     if (!item) fail(404, 'Бодлого олдсонгүй.');
-    return json(response, 200, problemEntry(item));
+    return json(response, 200, problemEntry(item,session.account==='admin'));
   }
   if (problem && request.method === 'DELETE') {
+    if(session.account!=='admin')fail(403,'Зөвхөн үндсэн админ бодлого устгана.');
     if (!database.prepare('DELETE FROM problems WHERE id = ?').run(problem[1]).changes) fail(404, 'Бодлого олдсонгүй.');
     return json(response, 200, {deleted:true});
+  }
+  if (request.method === 'PATCH' && path === '/api/admin/ad-visibility') {
+    const input = await readJson(request, 1024);
+    if (typeof input?.enabled !== 'boolean') fail(400, 'Харагдах төлөвөө сонгоно уу.');
+    if (input.enabled) database.prepare("DELETE FROM site_settings WHERE key = 'ads_disabled'").run();
+    else database.prepare("INSERT OR IGNORE INTO site_settings (key) VALUES ('ads_disabled')").run();
+    return json(response, 200, {enabled:adsEnabled()});
   }
   const adRoute = /^\/api\/admin\/ad(?:\/([12]))?$/.exec(path);
   const adSlot = Number(adRoute?.[1] || 1);
@@ -1319,29 +1457,34 @@ async function publishNews(request, response, automatic = false) {
   return duplicate ? duplicateResult() : json(response, 201, newsEntry(item));
 }
 
-async function publishProblem(request, response) {
+async function publishProblem(request, response, owner) {
   const {input,image,video,audio} = await readNewsInput(request);
   const item = {
     id:randomUUID(),
     ...readProblemFields(input),
+    answer_approved:approval(input.answerApproved),
+    guide_text:owner ? optionalText(input.guideText,5000,'Нэмэлт заавар') : '',
     created:new Date().toISOString(),
     hidden:0,
   };
+  if (!owner && solutionVisible(item)) fail(403,'Зөвхөн үндсэн админ тайлбар бичиж, хариу нийтэлнэ.');
   withTransaction(() => {
     database.prepare(
-      'INSERT INTO problems (id,title,level,statement,answer,explanation,created) VALUES (?, ?, ?, ?, ?, ?, ?)'
-    ).run(item.id, item.title, item.level, item.statement, item.answer, item.explanation, item.created);
+      'INSERT INTO problems (id,title,level,statement,answer,explanation,embed,created,answer_approved,guide_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(item.id, item.title, item.level, item.statement, item.answer, item.explanation, item.embed, item.created,item.answer_approved,item.guide_text);
     saveAttachment('problem', item.id, 'image', image);
     saveAttachment('problem', item.id, 'video', video);
     saveAttachment('problem', item.id, 'audio', audio);
   });
-  return json(response, 201, problemEntry(item));
+  return json(response, 201, problemEntry(item,owner));
 }
 
 async function signIn(request, response) {
   const {account = 'admin', password} = await readJson(request, 8192) || {};
-  if (account !== 'admin' && !assistantPasswords.has(account)) fail(401, 'Админы нууц үг буруу байна.');
-  const credentials = account === 'admin' ? adminPassword : assistantPasswords.get(account);
+  if (typeof account !== 'string' || account.length > 32) fail(401, 'Админы нууц үг буруу байна.');
+  const credentials = account === 'admin' ? adminPassword : assistantPasswords.has(account)
+    ? assistantPasswords.get(account) : database.prepare('SELECT salt,hash FROM assistant_users WHERE account=?').get(account);
+  if (credentials === undefined) fail(401, 'Админы нууц үг буруу байна.');
   if (!credentials) fail(503, 'Админы нууц үг тохируулаагүй байна.');
   const failures = loginFailures.get(account);
   if (failures?.lockedUntil > Date.now()) {
@@ -1411,6 +1554,99 @@ async function readJson(request, limit = 65536) {
   try { return JSON.parse(body); }
   catch { fail(400, 'Өөрчлөлтийн мэдээллийг шалгана уу.'); }
 }
+
+// Keep only short-lived abuse counters in memory. No address is saved with a post.
+const submissionBuckets=new Map();
+function checkSubmissionRate(request) {
+  const key=String(request.headers['cf-connecting-ip'] || request.socket.remoteAddress || '').slice(0,80);
+  const now=Date.now();
+  if(submissionBuckets.size>1024){
+    for(const [name,entry] of submissionBuckets)if(entry.until<=now)submissionBuckets.delete(name);
+  }
+  if(!submissionBuckets.has(key) && submissionBuckets.size>4096)fail(429,'Түр хүлээгээд дахин илгээнэ үү.');
+  let entry=submissionBuckets.get(key);
+  if(!entry || entry.until<=now) {
+    entry={until:now+60000,count:0};submissionBuckets.set(key,entry);
+  }
+  if(++entry.count>60)fail(429,'Олон хүсэлт ирлээ. Нэг минутын дараа дахин оролдоно уу.');
+}
+
+function problemForDiscussion(id) {
+  const problem=database.prepare('SELECT explanation,answer_approved FROM problems WHERE hidden=0 AND id=?').get(id);
+  if(!problem) fail(404,'Бодлого олдсонгүй.');
+  return problem;
+}
+
+async function discussProblem(request,response,id) {
+  if(request.method==='GET'){
+    const answerVisible=solutionVisible(problemForDiscussion(id));
+    const entries=database.prepare(`
+      SELECT d.id,d.kind,d.author,d.body,d.created,d.parent_id AS parentId
+        FROM problem_discussion d
+        LEFT JOIN problem_discussion parent ON parent.id=d.parent_id AND parent.problem_id=d.problem_id
+        WHERE d.problem_id=? AND d.status='approved'
+          AND (d.kind='comment' OR ?=1)
+          AND (d.parent_id IS NULL OR (parent.status='approved' AND parent.kind='comment'))
+        ORDER BY d.created DESC,d.rowid DESC
+    `).all(id,Number(answerVisible));
+    return json(response,200,{answerVisible,entries});
+  }
+  if(request.method!=='POST')fail(405,'Хүсэлтийн төрөл буруу.');
+  checkSubmissionRate(request);
+  if(!(request.headers['content-type']||'').toLowerCase().startsWith('application/json'))fail(415,'JSON өгөгдөл илгээнэ үү.');
+  const input=await readJson(request,24000);
+  const {kind,parentId}=input||{};
+  if(!['comment','answer'].includes(kind))fail(400,'Сэтгэгдэл эсвэл бодолтоо сонгоно уу.');
+  const author=optionalText(input.author,40,'Нэр') || 'Зочин';
+  const body=requireText(input.body,3000,'Бичвэр');
+  if(/[\r\n\u0000-\u001f]/.test(author)||body.includes('\x00'))fail(400,'Бичвэрээ шалгана уу.');
+  if(parentId!=null && (kind!=='comment' || typeof parentId!=='string' || !/^[a-f0-9-]{36}$/.test(parentId)))
+    fail(400,'Сэтгэгдлээ сонгоно уу.');
+  withTransaction(()=>{
+    problemForDiscussion(id);
+    if(parentId && !database.prepare(`SELECT 1 FROM problem_discussion
+      WHERE id=? AND problem_id=? AND parent_id IS NULL AND kind='comment' AND status='approved'`).get(parentId,id))
+      fail(404,'Хариулах сэтгэгдэл олдсонгүй.');
+    const now=new Date();
+    const cutoff=new Date(now.getTime()-120000).toISOString();
+    const repeat=database.prepare(`SELECT 1 FROM problem_discussion WHERE problem_id=? AND kind=?
+        AND author=? AND body=? AND parent_id IS ? AND created>=? LIMIT 1`).get(id,kind,author,body,parentId??null,cutoff);
+    if(!repeat)database.prepare(`INSERT INTO problem_discussion(id,problem_id,parent_id,kind,author,body,created)
+      VALUES(?,?,?,?,?,?,?)`).run(randomUUID(),id,parentId??null,kind,author,body,now.toISOString());
+  });
+  return json(response,201,{pending:true});
+}
+
+function discussionQueue(id=null) {
+  return database.prepare(`
+    SELECT d.id,d.problem_id AS problemId,p.title,d.author,d.body,d.kind,d.status,d.created,
+           d.parent_id AS parentId,parent.author AS parentAuthor,parent.body AS parentBody,parent.status AS parentStatus,
+           p.hidden AS problemHidden,(p.answer_approved=1 OR length(trim(p.explanation))>0) AS answerVisible
+    FROM problem_discussion d JOIN problems p ON p.id=d.problem_id
+    LEFT JOIN problem_discussion parent ON parent.id=d.parent_id
+    WHERE (? IS NULL OR d.id=?)
+    ORDER BY (d.status='pending') DESC,d.created DESC,d.rowid DESC
+  `).all(id,id).map(r=>({...r,answerVisible:Boolean(r.answerVisible),problemHidden:Boolean(r.problemHidden)}));
+}
+
+async function moderateProblem(request,response,path,session){
+  if(session.account!=='admin')fail(403,'Зөвхөн үндсэн админ хянана.');
+  if(request.method==='GET' && path==='/api/admin/problem-discussion')return json(response,200,discussionQueue());
+  const match=/^\/api\/admin\/problem-discussion\/([0-9a-f-]{36})$/.exec(path);
+  if(!match)fail(404,'Хаяг олдсонгүй.');
+  const id=match[1];
+  if(request.method==='DELETE'){
+    if(!database.prepare('DELETE FROM problem_discussion WHERE id=?').run(id).changes)fail(404,'Бичвэр олдсонгүй.');
+    return json(response,200,{deleted:true});
+  }
+  if(request.method!=='PATCH')fail(405,'Хүсэлтийн төрөл буруу.');
+  const data=await readJson(request,1024);
+  if(!['approved','hidden'].includes(data?.status))fail(400,'Төлөв буруу.');
+  if(!database.prepare('UPDATE problem_discussion SET status=? WHERE id=?').run(data.status,id).changes)
+    fail(404,'Бичвэр олдсонгүй.');
+  return json(response,200,discussionQueue(id)[0]);
+}
+
 
 async function readComment(request) {
   const input = await readJson(request, 16384);
@@ -1502,6 +1738,10 @@ async function saveProduct(request, response, existingId) {
   const name = requireText(form.get('name'), 100, 'Дурангийн нэр');
   const description = requireText(form.get('description'), Infinity, 'Тайлбар');
   const videoId = form.has('youtube') ? youtubeId(form.get('youtube')) : undefined;
+  const rawStock = form.get('stock');
+  if (rawStock != null && rawStock !== '' && (typeof rawStock !== 'string' || !/^\d{1,9}$/.test(rawStock))) {
+    fail(400, 'Нөөцийг 0 эсвэл эерэг бүхэл тоогоор оруулна уу.');
+  }
   const rawPrice = form.get('price');
   const price = Number(rawPrice);
   if (typeof rawPrice !== 'string' || !/^\d{1,9}$/.test(rawPrice) || price < 1) {
@@ -1546,6 +1786,9 @@ async function saveProduct(request, response, existingId) {
     } else {
       database.prepare('INSERT INTO products (id,name,description,price,cover_id,youtube_id) VALUES (?, ?, ?, ?, ?, ?)')
         .run(id, name, description, price, cover, selectedVideo);
+    }
+    if (rawStock != null) {
+      database.prepare('UPDATE products SET stock = ? WHERE id = ?').run(rawStock === '' ? null : Number(rawStock), id);
     }
     const insert = database.prepare('INSERT INTO product_photos (id, product_id, mime, contents) VALUES (?, ?, ?, ?)');
     for (const photo of uploads) insert.run(photo.id, id, photo.mime, photo.bytes);
@@ -1625,10 +1868,13 @@ async function placeOrder(request, response) {
   const phone = requireText(order?.phone, 24, 'Утас');
   if (!/^\+?[\d ()-]+$/.test(phone) || phone.replace(/\D/g, '').length < 8) fail(400, 'Утасны дугаараа шалгана уу.');
   if (!order.items || typeof order.items !== 'object' || Array.isArray(order.items)) fail(400, 'Захиалгын мэдээллийг шалгана уу.');
-  const lookupProduct = database.prepare('SELECT name, price FROM products WHERE id = ? AND hidden = 0');
+  const lookupProduct = database.prepare('SELECT name, price, stock FROM products WHERE id = ? AND hidden = 0');
   const items = Object.entries(order.items).map(([id, qty]) => {
     const item = lookupProduct.get(id);
     if (!item || !Number.isInteger(qty) || qty < 1 || qty > 10) fail(400, 'Захиалах дуран эсвэл тоо ширхэгийг шалгана уу.');
+    if (item.stock != null && qty > item.stock) {
+      fail(409, item.stock === 0 ? 'Зарагдаж дууссан.' : 'Бэлэн үлдэгдэл ' + item.stock + ' ширхэг байна.');
+    }
     return {id, qty, name:item.name, price:item.price};
   });
   if (!items.length) fail(400, 'Захиалах дурангаа сонгоно уу.');

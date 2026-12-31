@@ -7,21 +7,21 @@
 <link rel="icon" href="/assets/logo-mark.svg" type="image/svg+xml">
 <meta name="description" content="Одон орон сонирхогчдын зураг, видео, ажиглалтын зөвлөгөө, дурангийн дэлгүүр.">
 <title>AstroMN — Одон орон сонирхогчдын сайт</title>
-<link rel="stylesheet" href="style.css?v=29">
-<script src="app.js?v=21" defer></script>
+<link rel="stylesheet" href="style.css?v=38">
+<script src="app.js?v=38" defer></script>
 </head>
 <body>
 <canvas id="sky" aria-hidden="true"></canvas>
 <header class="top"><div class="wrap bar">
 <a class="logo" href="/" aria-label="АСТРО-МАРТ — нүүр хуудас"><img class="logo-bear" src="/assets/logo-bear.svg" width="876" height="601" alt=""><span class="logo-text" aria-hidden="true"><span class="logo-word">АСТРО-<span>МАРТ</span></span><span class="logo-tagline">Монголын тэнгэрээс орчлон ертөнц рүү</span></span></a>
-<nav aria-label="Үндсэн цэс"><a href="#photos">Зураг</a><a href="#videos">Видео</a><a href="#shop">Дурангийн дэлгүүр</a><a href="#learn">Мэдлэг</a><a href="#problems">Одон орны бодлого</a><a href="#news">Мэдээ</a></nav>
+<nav aria-label="Үндсэн цэс"><a href="#photos">Зураг</a><a href="#videos">Видео</a><a href="#shop">Дурангийн дэлгүүр</a><a id="open-sky" href="https://stellarium.com/sky/" aria-haspopup="dialog">Одот тэнгэр</a><a href="#learn">Мэдлэг</a><a href="#problems">Одон орны бодлого</a><a href="#games">Тоглоом</a><a href="#news">Мэдээ</a></nav>
 </div></header>
 <main>
 <section class="hero" aria-labelledby="hero-title">
 <video id="hero-video" muted loop playsinline preload="none" aria-hidden="true"></video>
 <div class="shade"></div>
 <div class="wrap hero-content">
-<h1 id="hero-title">Одоор <em>хоббигоо</em> эхэл, орчлонг тань!</h1>
+<div class="hero-copy"><h1 id="hero-title">Одоор <em>хоббигоо</em> эхэл, орчлонг тань!</h1>
 <p class="intro">Авсан зураг, бичлэгээ хуваалцаж, тэнгэр ажиглах зөвлөгөө уншаарай.</p>
 <div class="actions"><a class="button primary" href="#photos">Галерей үзэх</a></div>
 <dl class="sky-readout" aria-label="Өнөө шөнийн тэнгэр, Улаанбаатар">
@@ -30,6 +30,12 @@
   <div><dt>Сар</dt><dd id="sky-moon">—</dd></div>
   <div><dt>Харанхуй тэнгэр</dt><dd id="sky-dark">—</dd></div>
 </dl>
+</div>
+<details class="holiday-music" open>
+  <summary><span>♫ Шинэ жилийн мэнд!</span><strong>Ж.Чулуун · «Уран хас» вальс</strong></summary>
+  <iframe title="Ж.Чулууны «Уран хас» балетын вальс" src="https://www.youtube-nocookie.com/embed/2Shld7pedYI?autoplay=1&amp;loop=1&amp;playlist=2Shld7pedYI&amp;playsinline=1" allow="autoplay; encrypted-media; fullscreen" referrerpolicy="strict-origin-when-cross-origin"></iframe>
+  <small>Ая эхлэхгүй бол ▶ дарна уу. <a href="https://www.youtube.com/watch?v=33Shld7pedYI" target="_blank" rel="noopener">YouTube ↗</a></small>
+</details>
 </div>
 </section>
 <div class="home-content">
@@ -41,19 +47,6 @@
         <div class="ad-banner" id="ad-banner-2" hidden></div>
       </div>
     </aside>
-    <section class="wrap block media-gallery" id="photos" aria-labelledby="photos-title">
-      <span id="gallery" aria-hidden="true"></span>
-      <div class="section-head"><h2 id="photos-title">Зураг</h2></div>
-      <div class="grid"></div><p role="status"></p>
-      <div class="gallery-pages"></div>
-    </section>
-    <section class="wrap block media-gallery" id="videos" aria-labelledby="videos-title">
-      <div class="section-head"><h2 id="videos-title">Видео</h2>
-        <button class="outline" id="share-video" type="button">Видео илгээх</button>
-      </div>
-      <div class="grid"></div><p role="status"></p>
-      <div class="gallery-pages"></div>
-    </section>
     <section class="wrap block" id="shop">
       <div class="section-head">
         <div>
@@ -68,6 +61,18 @@
       <div class="product-track" id="products" role="region" aria-label="Дурангийн жагсаалт"></div>
       <p class="muted" id="shop-status" role="status"></p>
     </section>
+    <section class="wrap block media-gallery" id="photos" aria-labelledby="photos-title">
+      <span id="gallery" aria-hidden="true"></span>
+      <div class="section-head"><h2 id="photos-title">Зураг</h2></div>
+      <div class="grid"></div><p role="status"></p>
+      <div class="gallery-pages"></div>
+    </section>
+    <section class="wrap block media-gallery" id="videos" aria-labelledby="videos-title">
+      <div class="section-head"><h2 id="videos-title">Видео</h2>
+      </div>
+      <div class="grid"></div><p role="status"></p>
+      <div class="gallery-pages"></div>
+    </section>
     <section class="knowledge" id="learn">
       <div class="wrap block">
         <h2>Ажиглалтын зөвлөгөө</h2>
@@ -78,12 +83,26 @@
       <div class="section-head">
         <div>
           <h2 id="problems-title">Одон орны бодлого</h2>
-          <p class="muted">Өгөгдлийг уншиж бодоод, тайлбар болон хариуг шалгаарай.</p>
+          <p class="muted">Даваа, Пүрэв гараг бүр Улаанбаатарын цагаар 03:00-д шинэ бодлого гарна.</p>
         </div>
       </div>
-      <div class="grid problems-grid" id="problems-list"></div>
+      <div id="problems-scope" class="observation-choices" role="group" aria-label="Бодлого сонгох" hidden>
+        <button type="button" class="outline" id="problems-latest" aria-pressed="true">Шинэ бодлого</button>
+        <button type="button" class="outline" id="problems-archive" aria-pressed="false">Архив</button>
+      </div>
+      <div id="problems-filters" hidden>
+        <label>Бодлого хайх<input type="search" id="problems-query" placeholder="Нэр, өгөгдлөөр хайх"></label>
+        <label>Нийтэлсэн сар<select id="problems-month"><option value="">Бүх сар</option></select></label>
+        <label>Түвшин<select id="problems-level"><option value="">Бүх түвшин</option><option>Анхан</option><option>Дунд</option><option>Ахисан</option></select></label>
+        <button class="outline" type="button" id="problems-reset">Цэвэрлэх</button>
+      </div>
       <p class="muted" id="problems-status" role="status"></p>
+      <div class="grid problems-grid" id="problems-list"></div>
       <div id="problems-pages"></div>
+    </section>
+    <section class="wrap block" id="games" aria-label="Тоглоом">
+      <h2>Тоглоом</h2><p class="muted">Биптэй хамт сансарт • Даалгавар бүрээс нэг од цуглуулаарай!</p>
+      <div id="station"></div>
     </section>
   </div>
   <aside class="wrap side-panel news-panel" id="news" aria-labelledby="news-title">
@@ -140,6 +159,16 @@
   </div>
 </div>
 </main>
+<template id="sky-template">
+<div id="stellarium">
+  <div class="section-head">
+    <a class="outline" href="https://stellarium.com/sky/" target="_blank" rel="noopener">Шинэ цонхонд нээх ↗</a>
+  </div>
+  <p>Ажиглах газраа сонгоод огноо, цагаа тохируулна уу. Тэнгэрийг чирж зүгээ өөрчилнө. Хулганы дугуйг эргүүлж эсвэл хоёр хуруугаа салгаж ойртуулна.</p>
+  <p class="muted">Хайлтад Moon (Сар), Mars (Ангараг), Jupiter (Бархасбадь) гэж бичээд сонгоорой. Газрын зураг ачаалахгүй бол шинэ цонхонд нээнэ үү.</p>
+  <iframe loading="lazy" title="Stellarium тэнгэрийн зураг" src="https://stellarium.com/sky/" allowfullscreen></iframe>
+</div>
+</template>
 <footer class="site-footer">
   <div class="wrap footer-main">
     <a class="logo" href="/" aria-label="АСТРО-МАРТ — нүүр хуудас"><img class="logo-bear" src="/assets/logo-bear.svg" width="876" height="601" alt=""><span class="logo-text" aria-hidden="true"><span class="logo-word">АСТРО-<span>МАРТ</span></span><span class="logo-tagline">Монголын тэнгэрээс орчлон ертөнц рүү</span></span></a>
