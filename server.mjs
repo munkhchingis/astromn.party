@@ -1,15 +1,24 @@
-import { getLiveStreams } from './live-streams.mjs';
-import { sourceNewsMedia } from './news-media.mjs';
+import { getLiveStreams } from './lib/live-streams.mjs';
+import { sourceNewsMedia } from './lib/news-media.mjs';
 import { createServer } from 'node:http';
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
-import { createReadStream, readFileSync, statSync, mkdirSync } from 'node:fs';
+import { createReadStream, readFileSync, statSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { promisify } from 'node:util';
-import { resolve } from 'node:path';
+import { resolve, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DatabaseSync } from 'node:sqlite';
 import sharp from 'sharp';
 
+// node:sqlite is built in from Node 22.13 (unflagged). Fail with a clear message on older Node
+// instead of an "unknown builtin module" crash.
+const sqlite = await import('node:sqlite').catch(() => {
+  console.error('AstroMN: Node.js ' + process.versions.node + ' хэт хуучин байна. Node.js 22.13 буюу түүнээс шинэ (24 зөвлөмжтэй) суулгана уу.\n' +
+    'AstroMN needs Node.js 22.13 or newer (24 recommended).');
+  process.exit(1);
+});
+const { DatabaseSync } = sqlite;
+
 const root = fileURLToPath(new URL('.', import.meta.url));
+const publicDir = resolve(root, 'public'); // everything the browser may download
 const data = resolve(process.env.ASTROMN_DATA_DIR || resolve(root, '.data'));
 mkdirSync(data, { recursive: true });
 const database = new DatabaseSync(resolve(data, 'astromn.sqlite'));
@@ -131,6 +140,9 @@ for (const [table, column, definition] of [
   ['products', 'youtube_id', 'TEXT'],
   ['news', 'hidden', 'INTEGER NOT NULL DEFAULT 0'],
   ['advertisement', 'hidden', 'INTEGER NOT NULL DEFAULT 0'],
+  ['shared_videos', 'uploader', 'TEXT'],
+  ['product_photos', 'preview', 'BLOB'],
+  ['shared_videos', 'created', "TEXT NOT NULL DEFAULT ''"],
 ]) {
   if (!database.prepare('PRAGMA table_info(' + table + ')').all().some((field) => field.name === column)) {
     database.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + column + ' ' + definition);
@@ -196,15 +208,19 @@ const advice = new Map([
   }],
 ]);
 const youtubeHosts = new Set(['youtu.be','youtube.com','www.youtube.com','m.youtube.com']);
-const sampleImages = new Map([
-  ['sample-moon', 'assets/moon.png'],
-  ['sample-nebula', 'assets/nebula.png'],
-]);
-const samplePreviews = new Map();
 const adminTextBytes = 8 * 1024 * 1024;
 const maxMediaBytes = 50 * 1024 * 1024;
 const maxImageBytes = 50 * 1024 * 1024;
 const maxAudioBytes = 20 * 1024 * 1024;
+// Shared-video quota per visitor. Visitors are told apart only by a cookie for now,
+// so clearing cookies resets the quota; replace with real accounts later.
+const maxVisitorUploadBytes = 500 * 1024 * 1024;
+const uploaderCookie = /(?:^|;\s*)astromn_uploader=([A-Za-z0-9_-]{22})(?=;|$)/;
+// Login lockout is per account, not per IP: the site sits behind a tunnel or proxy,
+// so every visitor arrives from 127.0.0.1.
+const loginFreeAttempts = 5;
+const loginMaxLockMinutes = 30;
+const loginFailures = new Map();
 const adBanner = {width:1200,height:300,maxBytes:2 * 1024 * 1024};
 const attachmentBytes = maxImageBytes + maxMediaBytes;
 const galleryFormBytes = attachmentBytes + maxAudioBytes + adminTextBytes;
@@ -229,8 +245,58 @@ if (process.argv[2] === 'orders') {
   const port = Number(process.env.PORT || 4173);
   const host = process.env.ASTROMN_HOST || '127.0.0.1';
   createServer(handleRequest).listen(port, host, () => {
-    console.log('AstroMN http://' + host + ':' + port);
+    console.log('AstroMN http://' + host + ':' + port + ' · мэдээллийн сан ' + formatBytes(databaseBytes()));
+    scheduleBackups();
   });
+}
+
+function databaseBytes() {
+  const {size} = database.prepare('SELECT page_count * page_size AS size FROM pragma_page_count, pragma_page_size').get();
+  return size;
+}
+
+function formatBytes(bytes) {
+  return bytes >= 1024 ** 3 ? (bytes / 1024 ** 3).toFixed(2) + ' ГБ' : (bytes / 1024 ** 2).toFixed(1) + ' МБ';
+}
+
+// Daily database backup. Everything (full-quality originals included) lives in one SQLite file,
+// so this file is the whole site. Point ASTROMN_BACKUP_DIR at an external drive or synced cloud
+// folder: a copy on the same disk does not survive a disk failure.
+const backupDir = resolve(process.env.ASTROMN_BACKUP_DIR || resolve(data, 'backups'));
+const backupKeep = Math.max(1, Number(process.env.ASTROMN_BACKUP_KEEP) || 2);
+let lastBackupDay = '';
+
+function scheduleBackups() {
+  const within = relative(data, backupDir);
+  if (!within.startsWith('..') && !isAbsolute(within)) {
+    console.warn('AstroMN: нөөц хуулбар сайттай нэг дискэнд хадгалагдаж байна (' + backupDir + '). ' +
+      'ASTROMN_BACKUP_DIR-ийг гадаад диск эсвэл үүлэн хавтас руу заана уу.');
+  }
+  const tick = () => runBackup().catch((error) => console.error('AstroMN: нөөцлөлт амжилтгүй:', error.message));
+  setTimeout(tick, 60_000);
+  setInterval(tick, 60 * 60_000).unref();
+}
+
+async function runBackup() {
+  const day = visitorDate.format(new Date());
+  if (day === lastBackupDay) return;
+  mkdirSync(backupDir, {recursive:true});
+  const existing = readdirSync(backupDir).filter((name) => /^astromn-\d{4}-\d{2}-\d{2}\.sqlite$/.test(name)).sort();
+  if (existing.includes('astromn-' + day + '.sqlite')) { lastBackupDay = day; return; }
+  const target = resolve(backupDir, 'astromn-' + day + '.sqlite');
+  const partial = target + '.partial';
+  rmSync(partial, {force:true});
+  const started = Date.now();
+  // sqlite.backup copies page by page without blocking the server; VACUUM INTO is the fallback.
+  if (typeof sqlite.backup === 'function') await sqlite.backup(database, partial, {rate:256});
+  else database.prepare('VACUUM INTO ?').run(partial);
+  renameSync(partial, target);
+  lastBackupDay = day;
+  for (const old of [...existing, 'astromn-' + day + '.sqlite'].slice(0, -backupKeep)) {
+    rmSync(resolve(backupDir, old), {force:true});
+  }
+  console.log('AstroMN: нөөц хуулбар ' + target + ' (' + formatBytes(statSync(target).size) + ', ' +
+    Math.round((Date.now() - started) / 1000) + ' сек)');
 }
 
 function loadAdminPassword(filename = 'admin-password.json') {
@@ -351,8 +417,22 @@ function detectMime(bytes) {
   return '';
 }
 
-function playable(request, response, mime, length, send) {
+// etag: pass one only for content that never changes under the same id. The browser then
+// revalidates (Cache-Control: no-cache) and gets a body-less 304 instead of re-downloading,
+// which matters on the shop's upload bandwidth. Visibility is still checked on every request,
+// so hidden or deleted items stop showing immediately.
+function playable(request, response, mime, length, send, etag) {
   const headers = {'Content-Type':mime, 'Accept-Ranges':'bytes', 'X-Content-Type-Options':'nosniff'};
+  if (etag) {
+    headers.ETag = etag;
+    response.setHeader('Cache-Control', 'no-cache');
+    const match = request.headers['if-none-match'];
+    if (match && match.split(',').some((tag) => tag.trim() === etag)) {
+      response.writeHead(304, {ETag:etag, 'Cache-Control':'no-cache'});
+      response.end();
+      return;
+    }
+  }
   const range = request.headers.range;
   let start = 0;
   let end = length - 1;
@@ -384,13 +464,23 @@ const publicFiles = {
   '/style.css':['style.css','text/css; charset=utf-8'],
   '/app.js':['app.js','text/javascript; charset=utf-8'],
   '/assets/quiet-space.jpg':['assets/quiet-space.jpg','image/jpeg'],
+  '/assets/logo-mark.svg':['assets/logo-mark.svg','image/svg+xml'],
+  '/assets/logo-bear.svg':['assets/logo-bear.svg','image/svg+xml'],
+  '/assets/logo-bear-hat.svg':['assets/logo-bear-hat.svg','image/svg+xml'],
   '/admin-login':['admin.html','text/html; charset=utf-8'],
   '/admin.js':['admin.js','text/javascript; charset=utf-8'],
   '/video.mp4':['video.mp4','video/mp4'],
   '/hero-video':['video.mp4','video/mp4'],
   '/hero-video/bundled':['video.mp4','video/mp4'],
-  '/assets/Roboto.ttf':['assets/Roboto.ttf','font/ttf'],
 };
+// Self-hosted brand fonts (OFL): Montserrat (display) and Golos Text (body), Latin + Cyrillic subsets.
+for (const family of ['montserrat', 'golostext', 'ibmplexmono']) {
+  for (const subset of ['latin', 'latin-ext', 'cyrillic', 'cyrillic-ext']) {
+    const name = 'assets/fonts/' + family + '-' + subset + '.woff2';
+    if (family !== 'montserrat' && subset === 'latin-ext') continue; // Golos Text: no ₮, latin-ext not needed
+    publicFiles['/' + name] = [name, 'font/woff2'];
+  }
+}
 
 function heroClips() {
   const clips = database.prepare('SELECT id,name FROM hero_videos ORDER BY id').all()
@@ -447,40 +537,33 @@ async function readNewsInput(request) {
     video:await readVideoAttachment(form),audio:await readAudio(form)};
 }
 
-async function makeGalleryPreview(bytes) {
+// Display copies only: the uploaded original is always stored untouched next to its preview.
+async function makeGalleryPreview(bytes, size = 1280) {
   try {
     return await sharp(bytes).autoOrient()
-      .resize({width:1280, height:1280, fit:'inside', withoutEnlargement:true})
+      .resize({width:size, height:size, fit:'inside', withoutEnlargement:true})
       .webp({quality:82}).toBuffer();
   } catch {
     fail(415, 'Зургийг дэлгэцийн хувилбарт хөрвүүлж чадсангүй.');
   }
 }
 
+// Display copy of a gallery photo (1280px WebP), made once and kept. The original is never changed.
 async function serveGalleryPreview(request, response, id) {
-  let preview;
-  if (sampleImages.has(id)) {
-    if (!samplePreviews.has(id)) {
-      samplePreviews.set(id, makeGalleryPreview(readFileSync(resolve(root, sampleImages.get(id)))));
-    }
-    preview = await samplePreviews.get(id);
-  } else {
-    const findPreview = database.prepare("SELECT preview FROM media WHERE id = ? AND type = 'image' AND hidden = 0");
-    const row = findPreview.get(id);
-    if (!row) fail(404, 'Зураг олдсонгүй.');
-    preview = row.preview;
-    if (!preview) {
-      const {contents} = database.prepare('SELECT contents FROM media WHERE id = ?').get(id);
-      const generated = await makeGalleryPreview(Buffer.from(contents));
-      database.prepare('UPDATE media SET preview = ? WHERE id = ? AND hidden = 0 AND preview IS NULL').run(generated, id);
-      preview = findPreview.get(id)?.preview;
-      if (!preview) fail(404, 'Зураг олдсонгүй.');
-    }
+  const findPreview = database.prepare("SELECT preview AS bytes FROM media WHERE id = ? AND type = 'image' AND hidden = 0 AND youtube_id IS NULL");
+  const row = findPreview.get(id);
+  if (!row) fail(404, 'Зураг олдсонгүй.');
+  let preview = row.bytes;
+  if (!preview) {
+    const {contents} = database.prepare('SELECT contents FROM media WHERE id = ?').get(id);
+    const generated = await makeGalleryPreview(Buffer.from(contents));
+    database.prepare('UPDATE media SET preview = ? WHERE id = ? AND hidden = 0 AND preview IS NULL').run(generated, id);
+    preview = findPreview.get(id)?.bytes;
+    if (!preview) fail(404, 'Зураг олдсонгүй.');
   }
-  response.setHeader('Cache-Control', 'no-store');
   return playable(request, response, 'image/webp', preview.length, (start, end) => {
     response.end(preview.subarray(start, end + 1));
-  });
+  }, '"p-' + id + '-' + preview.length + '"');
 }
 
 function getAd(includeHidden = false, slot = 1) {
@@ -511,6 +594,33 @@ function recordVisit(request, response) {
   if (!sameDay) {
     response.setHeader('Set-Cookie', 'astromn_visit=' + day + '.' + browserId + '; Path=/; Max-Age=86400; HttpOnly; SameSite=Lax');
   }
+}
+
+function uploaderId(request, response) {
+  const saved = uploaderCookie.exec(request.headers.cookie || '')?.[1];
+  if (saved) return saved;
+  const id = randomBytes(16).toString('base64url');
+  response.setHeader('Set-Cookie', 'astromn_uploader=' + id + '; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax');
+  return id;
+}
+
+function uploadedBytes(uploader) {
+  return database.prepare('SELECT COALESCE(SUM(length(contents)), 0) AS total FROM shared_videos WHERE uploader = ?')
+    .get(uploader).total;
+}
+
+function listComments() {
+  return database.prepare(`
+    SELECT 'product' AS section, comment.id, comment.author, comment.body, comment.created,
+      item.name AS target
+    FROM product_comments AS comment JOIN products AS item ON item.id = comment.product_id
+    UNION ALL
+    SELECT 'gallery', comment.id, comment.author, comment.body, comment.created,
+      COALESCE(photo.title, CASE comment.photo_id
+        WHEN 'sample-moon' THEN 'Сарны гадарга' WHEN 'sample-nebula' THEN 'Мананцар' ELSE comment.photo_id END) -- removed sample photos
+    FROM gallery_comments AS comment LEFT JOIN media AS photo ON photo.id = comment.photo_id
+    ORDER BY created DESC LIMIT 500
+  `).all();
 }
 
 function todayVisits() {
@@ -659,13 +769,30 @@ function getProduct(id, includeHidden = false) {
   return {...productEntry(item), images, youtubeId:item.youtube_id};
 }
 
-function serveProductPhoto(request, response, productId, photoId, includeHidden = false) {
+// Visitors get a 1600px WebP display copy (made once, then kept); the admin route
+// (includeHidden) keeps serving the untouched original.
+async function serveProductPhoto(request, response, productId, photoId, includeHidden = false) {
   const row = database.prepare(`
-    SELECT photo.id, photo.mime, length(photo.contents) AS size
+    SELECT photo.id, photo.mime, length(photo.contents) AS size, length(photo.preview) AS previewSize
     FROM products AS item JOIN product_photos AS photo ON photo.product_id = item.id
     WHERE item.id = ? AND photo.id = COALESCE(?, item.cover_id) AND (item.hidden = 0 OR ?)
   `).get(productId, photoId || null, Number(includeHidden));
   if (!row) fail(404, 'Зураг олдсонгүй.');
+  if (!includeHidden) {
+    let preview = row.previewSize ? database.prepare('SELECT preview FROM product_photos WHERE id = ?').get(row.id).preview : null;
+    if (!preview) {
+      const {contents} = database.prepare('SELECT contents FROM product_photos WHERE id = ?').get(row.id);
+      try {
+        preview = await makeGalleryPreview(Buffer.from(contents), 1600);
+        database.prepare('UPDATE product_photos SET preview = ? WHERE id = ?').run(preview, row.id);
+      } catch {}
+    }
+    if (preview) {
+      return playable(request, response, 'image/webp', preview.length, (start, end) => {
+        response.end(preview.subarray(start, end + 1));
+      }, '"pp-' + row.id + '-' + preview.length + '"');
+    }
+  }
   response.setHeader('Cache-Control', 'no-store');
   return playable(request, response, row.mime, row.size, (start, end) => {
     const portion = database.prepare('SELECT substr(contents, ?, ?) AS bytes FROM product_photos WHERE id = ?')
@@ -686,21 +813,35 @@ async function handleRequest(request, response) {
     if (path.startsWith('/api/admin/')) return await handleAdmin(request, response, path);
     if (method === 'POST') {
       if (path === '/api/shared-videos') {
+        const uploader = uploaderId(request, response);
+        const quotaExceeded = () => fail(413, 'Таны видео илгээх эрх (500 МБ) дууссан байна.');
+        const declared = Number(request.headers['content-length']) || 0;
+        if (uploadedBytes(uploader) + Math.min(declared, maxMediaBytes) > maxVisitorUploadBytes) {
+          request.resume();
+          quotaExceeded();
+        }
         const form = await readForm(request, maxMediaBytes);
         const title = requireText(form.get('title'), 80, 'Видеоны нэр');
         const video = await readAttachment(form, 'video');
         if (!video) fail(400, 'Видео файл сонгоно уу.');
         const id = randomUUID();
-        database.prepare('INSERT INTO shared_videos (id,title,mime,contents) VALUES (?, ?, ?, ?)')
-          .run(id, title, video.mime, video.bytes);
-        return json(response, 201, {id,title,src:'/shared-video/' + id});
+        // The quota check is repeated inside the INSERT so parallel uploads cannot overshoot it.
+        const saved = database.prepare(`
+          INSERT INTO shared_videos (id,title,mime,contents,uploader,created)
+          SELECT ?, ?, ?, ?, ?, ?
+          WHERE (SELECT COALESCE(SUM(length(contents)), 0) FROM shared_videos WHERE uploader = ?) + ? <= ?
+        `).run(id, title, video.mime, video.bytes, uploader, new Date().toISOString(),
+          uploader, video.bytes.length, maxVisitorUploadBytes);
+        if (!saved.changes) quotaExceeded();
+        return json(response, 201, {id,title,src:'/shared-video/' + id,
+          remainingBytes:maxVisitorUploadBytes - uploadedBytes(uploader)});
       }
       if (path === '/api/media') {
         response.setHeader('Allow', 'GET');
         return json(response, 405, {error:'Галерейд зөвхөн админ нийтэлнэ.'});
       }
       if (path === '/api/orders') return await placeOrder(request, response);
-      const galleryComment = /^\/api\/media\/([0-9a-f-]{36}|sample-[a-z]+)\/comments$/.exec(path);
+      const galleryComment = /^\/api\/media\/([0-9a-f-]{36})\/comments$/.exec(path);
       if (galleryComment) return await addGalleryComment(request, response, galleryComment[1]);
       const comments = /^\/api\/products\/([a-z0-9-]{1,50})\/comments$/.exec(path);
       if (comments) return await addProductComment(request, response, comments[1]);
@@ -773,10 +914,10 @@ async function handleRequest(request, response) {
       return json(response, 200, ['image','video'].flatMap((type) =>
         byType.all(type,type).map((row) => galleryEntry(row, type))));
     }
-    const details = /^\/api\/media\/([0-9a-f-]{36}|sample-[a-z]+)$/.exec(path);
+    const details = /^\/api\/media\/([0-9a-f-]{36})$/.exec(path);
     if (method === 'GET' && details) {
       const id = details[1];
-      const entry = sampleImages.has(id) ? {type:'image'} : database.prepare(`
+      const entry = database.prepare(`
         SELECT id,title,author,type,youtube_id,description, donation_bank AS bank, donation_holder AS holder, donation_account AS account,
           telescope,camera,mount,filters,exposure,location,captured_date AS capturedDate,bortle
         FROM media WHERE id = ? AND hidden = 0
@@ -826,33 +967,34 @@ async function handleRequest(request, response) {
           const chunk = database.prepare('SELECT substr(contents, ?, ?) AS bytes FROM hero_videos WHERE id = ?')
             .get(start + 1, end - start + 1, active.id);
           response.end(chunk.bytes);
-        });
+        }, '"h-' + active.id + '-' + active.size + '"');
         if (heroClip) fail(404, 'Видео олдсонгүй.');
       }
       if (Object.hasOwn(publicFiles, path)) {
         const [name, mime] = publicFiles[path];
-        const file = resolve(root, name);
+        const file = resolve(publicDir, name);
         if (path === '/' || path === '/index.html') {
           response.setHeader('Cache-Control', 'no-store');
           if (method === 'GET') recordVisit(request, response);
         } else if (path === '/admin-login' || path === '/app.js' || path === '/admin.js' || path === '/style.css') {
           response.setHeader('Cache-Control', 'no-cache');
         }
-        return playable(request, response, mime, statSync(file).size, (start, end) => {
+        const stat = statSync(file);
+        const isPage = path === '/' || path === '/index.html';
+        return playable(request, response, mime, stat.size, (start, end) => {
           const stream = createReadStream(file, {start,end});
           stream.on('error', () => response.destroy());
           response.on('close', () => stream.destroy());
           stream.pipe(response);
-        });
+        }, isPage ? undefined : '"f-' + Math.round(stat.mtimeMs).toString(36) + '-' + stat.size.toString(36) + '"');
       }
       const productImage = /^\/product-images\/([a-z0-9-]{1,50})(?:\/([a-f0-9-]{36}))?$/.exec(path);
       if (productImage) {
-        return serveProductPhoto(request, response, productImage[1], productImage[2]);
+        return await serveProductPhoto(request, response, productImage[1], productImage[2]);
       }
-      const media = /^\/media\/([0-9a-f-]{36}|sample-[a-z]+)$/.exec(path);
+      const media = /^\/media\/([0-9a-f-]{36})$/.exec(path);
       if (media) {
         const id = media[1];
-        if (sampleImages.has(id)) return await serveGalleryPreview(request, response, id);
         const row = database.prepare('SELECT type, mime, length(contents) AS size FROM media WHERE id = ? AND hidden = 0 AND youtube_id IS NULL').get(id);
         if (!row) fail(404, 'Файл олдсонгүй.');
         if (row.type === 'image') return await serveGalleryPreview(request, response, id);
@@ -860,7 +1002,7 @@ async function handleRequest(request, response) {
         return playable(request, response, row.mime, row.size, (start, end) => {
           const chunk = database.prepare('SELECT substr(contents, ?, ?) AS bytes FROM media WHERE id = ?').get(start + 1, end - start + 1, id);
           response.end(chunk.bytes);
-        });
+        }, '"m-' + id + '-' + row.size + '"');
       }
     }
     fail(404, 'Хуудас олдсонгүй.');
@@ -935,7 +1077,13 @@ async function handleAdmin(request, response, path) {
         telescope,camera,mount,filters,exposure,location,captured_date AS capturedDate,bortle
       FROM media WHERE free_photo = 0 ORDER BY rowid DESC
     `).all().map((row) => ({...row, ...mediaEntry(row), ...attachmentInfo('gallery', row.id)}));
-    return json(response, 200, {orders, media, freePhotos, news, problems, products:listProducts(true), ad:getAd(true), secondAd:getAd(true, 2), advice:tips, visits:todayVisits()});
+    return json(response, 200, {orders, media, freePhotos, news, problems, products:listProducts(true), ad:getAd(true), secondAd:getAd(true, 2), advice:tips, visits:todayVisits(), comments:listComments(), storageBytes:databaseBytes()});
+  }
+  const comment = /^\/api\/admin\/comments\/(product|gallery)\/([0-9a-f-]{36})$/.exec(path);
+  if (request.method === 'DELETE' && comment) {
+    const table = comment[1] === 'product' ? 'product_comments' : 'gallery_comments';
+    if (!database.prepare('DELETE FROM ' + table + ' WHERE id = ?').run(comment[2]).changes) fail(404, 'Сэтгэгдэл олдсонгүй.');
+    return json(response, 200, {deleted:true});
   }
   if (request.method === 'POST' && path === '/api/admin/free-photos') {
     return await uploadFreePhoto(request, response);
@@ -1086,7 +1234,7 @@ async function handleAdmin(request, response, path) {
   if (request.method === 'DELETE' && photo) {
     return json(response, 200, deleteProductPhoto(photo[1], photo[2]));
   }
-  if (request.method === 'GET' && photo) return serveProductPhoto(request, response, photo[1], photo[2], true);
+  if (request.method === 'GET' && photo) return await serveProductPhoto(request, response, photo[1], photo[2], true);
 
   const order = /^\/api\/admin\/orders\/([0-9a-f-]{36})$/.exec(path);
   const media = /^\/api\/admin\/media\/([0-9a-f-]{36})$/.exec(path);
@@ -1195,12 +1343,26 @@ async function signIn(request, response) {
   if (account !== 'admin' && !assistantPasswords.has(account)) fail(401, 'Админы нууц үг буруу байна.');
   const credentials = account === 'admin' ? adminPassword : assistantPasswords.get(account);
   if (!credentials) fail(503, 'Админы нууц үг тохируулаагүй байна.');
+  const failures = loginFailures.get(account);
+  if (failures?.lockedUntil > Date.now()) {
+    const minutes = Math.ceil((failures.lockedUntil - Date.now()) / 60000);
+    fail(429, 'Нууц үгийг олон удаа буруу оруулсан тул ' + minutes + ' минутын дараа дахин оролдоно уу.');
+  }
   if (typeof password !== 'string' || !password || password.length > 256) fail(401, 'Админы нууц үг буруу байна.');
   if (activeLogins >= 4) fail(429, 'Түр хүлээгээд дахин нэвтэрнэ үү.');
   activeLogins++;
   try {
     const actual = await scryptAsync(password, credentials.salt, credentials.hash.length);
-    if (!timingSafeEqual(actual, credentials.hash)) fail(401, 'Админы нууц үг буруу байна.');
+    if (!timingSafeEqual(actual, credentials.hash)) {
+      // After 5 misses in a row: lock 1 min, then 2, 4, 8… up to 30 min per further miss.
+      const count = (loginFailures.get(account)?.count || 0) + 1;
+      const extra = count - loginFreeAttempts;
+      const lockMinutes = extra >= 0 ? Math.min(2 ** extra, loginMaxLockMinutes) : 0;
+      loginFailures.set(account, {count, lockedUntil:Date.now() + lockMinutes * 60000});
+      if (lockMinutes) console.warn(new Date().toISOString() + ' AstroMN: ' + count + ' failed logins for "' + account + '", locked ' + lockMinutes + ' min.');
+      fail(401, 'Админы нууц үг буруу байна.');
+    }
+    loginFailures.delete(account);
     const now = Date.now();
     for (const [token, session] of sessions) if (session.expires <= now) sessions.delete(token);
     const token = randomBytes(32).toString('base64url');
@@ -1274,12 +1436,12 @@ async function addGalleryComment(request, response, photoId) {
   const comment = await readComment(request);
   const result = database.prepare(`
     INSERT INTO gallery_comments (id,photo_id,author,body,created)
-    SELECT ?, ?, ?, ?, ? WHERE ? OR EXISTS (
+    SELECT ?, ?, ?, ?, ? WHERE EXISTS (
       SELECT 1 FROM media WHERE id = ? AND hidden = 0 AND (type = 'image' OR EXISTS (
         SELECT 1 FROM attachments WHERE section = 'gallery' AND owner = media.id AND kind = 'image'
       ))
     )
-  `).run(comment.id, photoId, comment.author, comment.body, comment.created, Number(sampleImages.has(photoId)), photoId);
+  `).run(comment.id, photoId, comment.author, comment.body, comment.created, photoId);
   if (!result.changes) fail(404, 'Зураг олдсонгүй.');
   json(response, 201, comment);
 }
@@ -1385,7 +1547,7 @@ async function saveProduct(request, response, existingId) {
       database.prepare('INSERT INTO products (id,name,description,price,cover_id,youtube_id) VALUES (?, ?, ?, ?, ?, ?)')
         .run(id, name, description, price, cover, selectedVideo);
     }
-    const insert = database.prepare('INSERT INTO product_photos VALUES (?, ?, ?, ?)');
+    const insert = database.prepare('INSERT INTO product_photos (id, product_id, mime, contents) VALUES (?, ?, ?, ?)');
     for (const photo of uploads) insert.run(photo.id, id, photo.mime, photo.bytes);
     database.exec('COMMIT');
   } catch (error) {

@@ -1,4 +1,14 @@
 {
+  "name": "astromn",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "orders": "node server.mjs orders"
+  },
   "dependencies": {
     "sharp": "0.35.6"
   }

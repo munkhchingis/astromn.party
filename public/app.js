@@ -6,16 +6,11 @@ const modalClose = modal.querySelector('.close');
 const nativeDialog = typeof modal.showModal === 'function';
 let modalTrigger;
 const video = byId('hero-video');
-const play = byId('play');
 const galleries = {image:byId('photos'), video:byId('videos')};
 const currency = new Intl.NumberFormat('mn-MN');
 const money = (price) => currency.format(price) + ' ₮';
-const samples = [
-  {id:'sample-moon', title:'Сарны гадарга', author:'AstroMN · Дүрслэл', type:'image', src:'/media/sample-moon'},
-  {title:'Шөнийн тэнгэр', author:'AstroMN · Видео', type:'video', src:'video.mp4'},
-  {id:'sample-nebula', title:'Мананцар', author:'AstroMN · Дүрслэл', type:'image', src:'/media/sample-nebula'},
-];
-let media = samples;
+let media = [];
+let galleryLoaded = false;
 try { localStorage.removeItem('astromn-cart'); } catch {}
 
 function element(tag, className, content) {
@@ -84,31 +79,49 @@ async function api(url, options) {
   return result;
 }
 
-function syncPlay() {
-  if (video.paused) video.classList.remove('is-playing');
-  play.textContent = video.paused ? '▶' : 'Ⅱ';
-  play.setAttribute('aria-label', video.paused ? 'Арын видеог тоглуулах' : 'Арын видеог түр зогсоох');
-}
-video.addEventListener('play', syncPlay);
-video.addEventListener('pause', syncPlay);
-video.addEventListener('playing', () => video.classList.add('is-playing'));
-video.addEventListener('error', () => {
-  video.classList.remove('is-playing');
-  syncPlay();
-});
-play.onclick = () => video.paused ? video.play().catch(syncPlay) : video.pause();
-syncPlay();
-if (!video.paused && video.readyState >= 3) video.classList.add('is-playing');
-api('/api/hero-videos').then((clips) => {
-  if (clips.length < 2) return;
-  let current = 0;
-  video.loop = false;
-  video.addEventListener('ended', () => {
-    current = (current + 1) % clips.length;
-    video.src = clips[current].src;
-    video.play().catch(syncPlay);
+// Hero: the admin's hero videos play in the background, always starting with the one marked
+// "plays first", then one after another. No controls. With "reduce motion" the video is never
+// downloaded and the still space photo (CSS background) shows instead.
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+const mediaRequest = api('/api/media'); // shared with the gallery below
+let heroClips = [];
+let heroClip = 0;
+let heroMode = 'none';
+
+function playHero() {
+  if (heroMode !== 'video' || reducedMotion.matches || document.hidden) return;
+  if (!video.getAttribute('src')) video.src = heroClips[heroClip].src;
+  video.play().catch(() => {
+    // Autoplay blocked (e.g. battery saver): start on the visitor's first tap or key press.
+    document.addEventListener('pointerdown', playHero, {once:true});
+    document.addEventListener('keydown', playHero, {once:true});
   });
-}).catch(() => {});
+}
+
+function stopHero() {
+  video.pause();
+  video.classList.remove('is-playing');
+  video.removeAttribute('src');
+  video.load();
+}
+
+video.addEventListener('playing', () => video.classList.add('is-playing'));
+video.addEventListener('error', () => video.classList.remove('is-playing'));
+video.addEventListener('ended', () => {
+  heroClip = (heroClip + 1) % heroClips.length;
+  video.src = heroClips[heroClip].src;
+  playHero();
+});
+document.addEventListener('visibilitychange', playHero);
+reducedMotion.addEventListener('change', () => reducedMotion.matches ? stopHero() : playHero());
+
+api('/api/hero-videos').catch(() => [{src:'/hero-video'}]).then((clips) => {
+  if (!clips.length) return;
+  heroMode = 'video';
+  heroClips = clips;
+  video.loop = clips.length < 2;
+  playHero();
+});
 
 function clearModal() {
   modalBody.querySelectorAll('audio, video').forEach((player) => player.pause());
@@ -198,7 +211,7 @@ function mediaSlide(item) {
   if (item.youtubeId) {
     content.push(externalLink('https://www.youtube.com/watch?v=' + item.youtubeId, 'YouTube дээр үзэх'));
   }
-  if (item.type === 'video') content.push(videoShareControls(item.id || 'sample', 'gallery-video', item.title));
+  if (item.type === 'video' && item.id) content.push(videoShareControls(item.id, 'gallery-video', item.title));
   if (item.id) loadMediaDetails(item, details);
   return [...content, details];
 }
@@ -383,9 +396,7 @@ async function openVideoLink() {
       if (location.hash === hash) showSharedVideo(item);
       return;
     }
-    const item = gallery === 'sample'
-      ? samples.find((sample) => sample.type === 'video')
-      : await api('/api/media/' + encodeURIComponent(gallery)).then(({primary,video}) => {
+    const item = await api('/api/media/' + encodeURIComponent(gallery)).then(({primary,video}) => {
         if (primary?.type === 'video') return primary;
         if (primary && video) return {...primary,type:'video',src:video.url,youtubeId:video.id};
       });
@@ -430,6 +441,11 @@ function renderGallery(type) {
   const section = galleries[type];
   const gallery = section.querySelector('.grid');
   const visible = media.filter((item) => item.type === type);
+  const status = section.querySelector('[role=status]');
+  if (!visible.length) {
+    status.textContent = !galleryLoaded ? 'Уншиж байна…' : status.dataset.error ||
+      (type === 'image' ? 'Одоогоор зураг нийтлээгүй байна.' : 'Одоогоор видео нийтлээгүй байна.');
+  } else if (!status.dataset.error) status.textContent = '';
   const pageSize = 6;
   const pages = pager(Math.ceil(visible.length / pageSize), (page) => {
     const start = page * pageSize;
@@ -437,8 +453,8 @@ function renderGallery(type) {
       const card = element('article', 'card');
       const thumbnail = element('button', 'media');
       thumbnail.setAttribute('aria-label', item.title + ' үзэх');
-      const label = item.youtubeId ? '▶ YouTube' : item.type === 'video' ? '▶ Видео' : 'Зураг';
-      thumbnail.append(mediaNode(item, true), element('span', '', label));
+      thumbnail.append(mediaNode(item, true));
+      if (item.youtubeId) thumbnail.append(element('span', '', 'YouTube'));
       if (item.type === 'image') {
         thumbnail.classList.add('gallery-photo');
         thumbnail.addEventListener('pointerenter', (event) => {
@@ -476,6 +492,7 @@ function renderFreePhotos() {
   let current = 0;
 
   clearInterval(freePhotoTimer);
+  byId('free-photos-panel').hidden = !photos.length;
   slideshow.hidden = !photos.length;
   controls.hidden = photos.length < 2;
   if (!photos.length) return;
@@ -505,19 +522,22 @@ function renderFreePhotos() {
     freePhotosPlaying = !freePhotosPlaying;
     updatePlayback();
   };
-  showPhoto(0);
+  showPhoto(Math.floor(Math.random() * photos.length)); // a different first photo each visit
   updatePlayback();
 }
 
 async function refreshGallery() {
   let message = '';
   try {
-    media = [...await api('/api/media'), ...samples];
+    media = await mediaRequest;
   } catch {
-    message = 'Нийтлэлүүдийг ачаалж чадсангүй. Жишээ бүтээлүүдийг үзүүлж байна.';
+    message = 'Галерейг ачаалж чадсангүй. Хуудсаа дахин ачаалж үзнэ үү.';
   }
+  galleryLoaded = true;
   for (const [type, section] of Object.entries(galleries)) {
-    section.querySelector('[role=status]').textContent = message;
+    const status = section.querySelector('[role=status]');
+    status.dataset.error = message;
+    status.textContent = message;
     renderGallery(type);
   }
   if (!publishedFreePhotos.length) renderFreePhotos();
@@ -784,6 +804,8 @@ async function loadAd(path, banner) {
   try {
     const ad = await api(path);
     if (!ad) return;
+    banner.hidden = false;
+    byId('ad-slot').hidden = false;
     if (ad.video) {
       const player = mediaNode({
         type:'video', src:ad.video.url, youtubeId:ad.video.id, title:ad.title
@@ -985,6 +1007,9 @@ function setupShopTrack(track) {
   updateControls();
 }
 
+const telescopeMark = '<svg class="product-placeholder" viewBox="0 0 64 64" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">' +
+  '<path d="M10 30 44 16l4 10-34 14z"/><path d="M48 26l6-2-4-10-6 2"/><path d="M30 34l-8 20M30 34l8 20M30 34v20"/></svg>';
+
 async function loadShop() {
   const track = byId('products');
   const status = byId('shop-status');
@@ -1003,10 +1028,10 @@ async function loadShop() {
         image.loading = 'lazy';
         cover.append(image);
       } else {
-        cover.append(element('span', 'muted', 'Зураг оруулаагүй'));
+        cover.insertAdjacentHTML('beforeend', telescopeMark);
       }
       const label = element('div', 'product-label');
-      label.append(element('strong', '', item.name), element('span', 'muted', 'Дэлгэрэнгүй үзэх'));
+      label.append(element('strong', '', item.name), element('span', 'product-card-price', money(item.price)));
       heading.append(cover, label);
       card.append(heading);
       track.append(card);
@@ -1019,7 +1044,6 @@ async function loadShop() {
 }
 
 for (const type of Object.keys(galleries)) renderGallery(type);
-renderFreePhotos();
 refreshGallery();
 loadFreePhotos();
 openVideoLink();
@@ -1126,3 +1150,279 @@ if (livePanel) {
   setInterval(() => { if (!document.hidden) refreshLive(); }, 90_000);
 }
 
+
+// ---- Tonight's sky readout (hero) -------------------------------------------------------
+// Moon phase from the mean synodic month counted from the new moon of 2000-01-06 18:14 UTC.
+// Accurate to within about a day: enough to plan a dark-sky night, so values are labelled "≈".
+const synodicMonth = 29.530588853;
+const referenceNewMoon = Date.UTC(2000, 0, 6, 18, 14);
+const ubClock = new Intl.DateTimeFormat('mn-MN', {hour:'2-digit', minute:'2-digit', hour12:false, timeZone:'Asia/Ulaanbaatar'});
+
+function moonNow(date = new Date()) {
+  const age = (((date - referenceNewMoon) / 86400000) % synodicMonth + synodicMonth) % synodicMonth;
+  const lit = Math.round((1 - Math.cos(2 * Math.PI * age / synodicMonth)) / 2 * 100);
+  const waxing = age < synodicMonth / 2;
+  let name;
+  if (age < 1.85 || age >= 27.68) name = 'Шинэ сар';
+  else if (age < 7.38) name = 'Өсөж буй хавирган сар';
+  else if (age < 9.23) name = 'Тал сар';
+  else if (age < 14.77) name = 'Өсөж буй сар';
+  else if (age < 16.61) name = 'Тэргэл сар';
+  else if (age < 22.15) name = 'Буурч буй сар';
+  else if (age < 23.99) name = 'Тал сар';
+  else name = 'Буурч буй хавирган сар';
+  return {age, lit, waxing, name, toNew:synodicMonth - age};
+}
+
+function renderSky() {
+  const time = byId('sky-time');
+  if (!time) return;
+  time.textContent = ubClock.format(new Date());
+  const moon = moonNow();
+  byId('sky-moon').textContent = '≈' + moon.lit + '% · ' + moon.name;
+  const dark = moon.age < 3 || moon.toNew < 3;
+  byId('sky-dark').textContent = dark
+    ? 'Одоо · сар бага, зураг авахад тохиромжтой'
+    : 'Шинэ сар ≈' + Math.ceil(moon.toNew) + ' хоногийн дараа';
+}
+renderSky();
+setInterval(() => { if (!document.hidden) renderSky(); }, 30_000);
+
+// ---- Background sky ----------------------------------------------------------------------
+// Sparse stars behind the page that twinkle softly and turn slowly around an off-screen
+// celestial pole (one turn per 90 minutes), like the real sky. Still with "reduce motion";
+// paused while the tab is hidden; about 30 frames per second.
+(() => {
+  const canvas = byId('sky');
+  if (!canvas?.getContext) return;
+  const context = canvas.getContext('2d');
+  const turnPerMs = 2 * Math.PI / (90 * 60 * 1000);
+  let stars = [], width, height, pole, arcStart, arcSpan, frame, lastDraw = 0;
+
+  function build() {
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    width = window.innerWidth;
+    height = window.innerHeight;
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    pole = {x:-0.25 * width, y:-0.7 * height};
+    const corners = [[0, 0], [width, 0], [0, height], [width, height]]
+      .map(([x, y]) => ({r:Math.hypot(x - pole.x, y - pole.y), a:Math.atan2(y - pole.y, x - pole.x)}));
+    const rMin = Math.min(...corners.map((c) => c.r)), rMax = Math.max(...corners.map((c) => c.r));
+    arcStart = Math.min(...corners.map((c) => c.a)) - 0.05;
+    arcSpan = Math.max(...corners.map((c) => c.a)) + 0.05 - arcStart;
+    const count = Math.min(240, Math.round(width * height / 6500));
+    stars = Array.from({length:count}, () => ({
+      r:Math.sqrt(Math.random() * (rMax * rMax - rMin * rMin) + rMin * rMin),
+      a:arcStart + Math.random() * arcSpan,
+      size:Math.random() < 0.07 ? 1.6 : 0.6 + Math.random() * 0.7,
+      base:0.16 + Math.random() * 0.42,
+      speed:0.3 + Math.random() * 0.9,
+      phase:Math.random() * Math.PI * 2,
+      warm:Math.random() < 0.14,
+    }));
+  }
+
+  function draw(time) {
+    context.clearRect(0, 0, width, height);
+    for (const star of stars) {
+      const angle = arcStart + (((star.a - arcStart + time * turnPerMs) % arcSpan) + arcSpan) % arcSpan;
+      const x = pole.x + star.r * Math.cos(angle);
+      const y = pole.y + star.r * Math.sin(angle);
+      if (x < -2 || y < -2 || x > width + 2 || y > height + 2) continue;
+      const alpha = star.base * (0.7 + 0.3 * Math.sin(time / 1000 * star.speed + star.phase));
+      context.fillStyle = (star.warm ? 'rgba(255,214,160,' : 'rgba(214,226,255,') + alpha.toFixed(3) + ')';
+      if (star.size > 1.2) {
+        context.beginPath();
+        context.arc(x, y, star.size / 2, 0, Math.PI * 2);
+        context.fill();
+      } else context.fillRect(x, y, star.size, star.size);
+    }
+  }
+
+  function loop(time) {
+    frame = requestAnimationFrame(loop);
+    if (time - lastDraw >= 33) { lastDraw = time; draw(time); }
+  }
+
+  function start() {
+    cancelAnimationFrame(frame);
+    if (reducedMotion.matches) draw(0);
+    else if (!document.hidden) frame = requestAnimationFrame(loop);
+  }
+
+  build();
+  start();
+  let resizeTimer;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => { build(); start(); }, 150);
+  });
+  document.addEventListener('visibilitychange', start);
+  reducedMotion.addEventListener('change', start);
+})();
+
+// ---- New Year season (15 Dec – 10 Jan) -----------------------------------------------------
+// The logo bear wears a Santa hat. Snowflakes drift down over the page and settle on top of the footer, where the snow slowly
+// builds up and slides off steep spots. The footer starts with a thin layer so the effect shows
+// even before any flake lands. With "reduce motion" no snow falls; the layer is still drawn.
+// Force it on or off with ?season=newyear or ?season=off.
+(() => {
+  const footer = document.querySelector('.site-footer');
+  const today = new Date();
+  const inSeason = (today.getMonth() === 11 && today.getDate() >= 15) || (today.getMonth() === 0 && today.getDate() <= 10);
+  const forced = new URLSearchParams(location.search).get('season');
+  if (!footer || forced === 'off' || (!inSeason && forced !== 'newyear')) return;
+  document.documentElement.classList.add('season-newyear');
+  for (const bear of document.querySelectorAll('.logo-bear')) {
+    bear.height = 710; // the hat version is taller (extra room above the head)
+    bear.src = '/assets/logo-bear-hat.svg';
+    bear.classList.add('has-hat');
+  }
+
+  const pileHeight = 40, step = 4;
+  const pile = document.createElement('canvas');
+  pile.className = 'snow-pile';
+  pile.setAttribute('aria-hidden', 'true');
+  footer.prepend(pile);
+  const pileContext = pile.getContext('2d');
+  let depth = [], pileWidth = 0, maxDepth = 30, dirty = true;
+
+  function sizePile() {
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    pileWidth = footer.clientWidth;
+    pile.width = Math.round(pileWidth * ratio);
+    pile.height = Math.round(pileHeight * ratio);
+    pileContext.setTransform(ratio, 0, 0, ratio, 0, 0);
+    maxDepth = pileWidth < 700 ? 22 : 30;
+    const columns = Math.ceil(pileWidth / step) + 1;
+    const old = depth;
+    depth = Array.from({length:columns}, (_, i) => old.length
+      ? old[Math.min(old.length - 1, Math.round(i * (old.length - 1) / Math.max(1, columns - 1)))]
+      : 7 + 2.5 * Math.sin(i * 0.09) + 2.5 * Math.sin(i * 0.031 + 1));
+    dirty = true;
+  }
+
+  function settle(i) {
+    // Let snow slide sideways off spots steeper than about 1px per column.
+    for (let pass = 0; pass < 4; pass++) {
+      for (let j = Math.max(1, i - 10); j < Math.min(depth.length - 1, i + 11); j++) {
+        for (const k of [j - 1, j + 1]) {
+          const drop = depth[j] - depth[k];
+          if (drop > 1.2) { depth[j] -= (drop - 1.2) / 3; depth[k] += (drop - 1.2) / 3; }
+        }
+      }
+    }
+  }
+
+  function deposit(x, size) {
+    const i = Math.round(x / step);
+    for (let d = -3; d <= 3; d++) {
+      const j = i + d;
+      if (j >= 0 && j < depth.length) depth[j] = Math.min(maxDepth, depth[j] + size * 0.4 * (1 - Math.abs(d) / 4));
+    }
+    settle(i);
+    dirty = true;
+  }
+
+  function drawPile() {
+    if (!dirty) return;
+    dirty = false;
+    pileContext.clearRect(0, 0, pileWidth, pileHeight);
+    pileContext.beginPath();
+    pileContext.moveTo(0, pileHeight);
+    pileContext.lineTo(0, pileHeight - depth[0]);
+    for (let i = 1; i < depth.length; i++) {
+      const x0 = (i - 1) * step, y0 = pileHeight - depth[i - 1];
+      const x1 = i * step, y1 = pileHeight - depth[i];
+      pileContext.quadraticCurveTo(x0, y0, (x0 + x1) / 2, (y0 + y1) / 2);
+    }
+    pileContext.lineTo(pileWidth, pileHeight - depth[depth.length - 1]);
+    pileContext.lineTo(pileWidth, pileHeight);
+    pileContext.closePath();
+    const shade = pileContext.createLinearGradient(0, pileHeight - maxDepth, 0, pileHeight);
+    shade.addColorStop(0, '#f5f7fc');
+    shade.addColorStop(1, '#c9d3e8');
+    pileContext.fillStyle = shade;
+    pileContext.fill();
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.className = 'snow-fall';
+  canvas.setAttribute('aria-hidden', 'true');
+  document.body.append(canvas);
+  const context = canvas.getContext('2d');
+  let flakes = [], width, height, frame, last = 0;
+
+  function spawn(flake, anywhere) {
+    flake.x = Math.random() * width;
+    flake.y = anywhere ? Math.random() * height : -4 - Math.random() * 40;
+    flake.size = 0.8 + Math.random() ** 2 * 2.2;
+    flake.fall = 14 + flake.size * 11 + Math.random() * 8;
+    flake.sway = 6 + Math.random() * 14;
+    flake.rate = 0.4 + Math.random() * 0.8;
+    flake.phase = Math.random() * Math.PI * 2;
+    flake.alpha = 0.35 + Math.random() * 0.45;
+    return flake;
+  }
+
+  function build() {
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    width = window.innerWidth;
+    height = window.innerHeight;
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.fillStyle = '#ffffff'; // resizing the canvas resets its drawing state
+    const count = Math.min(90, Math.round(width * height / 15000));
+    flakes = Array.from({length:count}, () => spawn({}, true));
+  }
+
+  function loop(time) {
+    frame = requestAnimationFrame(loop);
+    const dt = Math.min(0.05, (time - (last || time)) / 1000);
+    last = time;
+    const box = footer.getBoundingClientRect();
+    const footerShown = box.top < height;
+    context.clearRect(0, 0, width, height);
+    for (const flake of flakes) {
+      flake.y += flake.fall * dt;
+      flake.x += Math.sin(time / 1000 * flake.rate + flake.phase) * flake.sway * dt;
+      if (footerShown) {
+        const column = Math.round((flake.x - box.left) / step);
+        if (column >= 0 && column < depth.length && flake.y >= box.top - depth[column]) {
+          deposit(flake.x - box.left, flake.size);
+          spawn(flake);
+          continue;
+        }
+      }
+      if (flake.y > height + 4) { spawn(flake); continue; }
+      context.globalAlpha = flake.alpha;
+      context.beginPath();
+      context.arc(flake.x, flake.y, flake.size, 0, Math.PI * 2);
+      context.fill();
+    }
+    context.globalAlpha = 1;
+    drawPile();
+  }
+
+  function start() {
+    cancelAnimationFrame(frame);
+    last = 0;
+    context.clearRect(0, 0, width, height);
+    drawPile();
+    if (!reducedMotion.matches && !document.hidden) frame = requestAnimationFrame(loop);
+  }
+
+  build();
+  sizePile();
+  start();
+  let resizeTimer;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => { build(); sizePile(); start(); }, 150);
+  });
+  document.addEventListener('visibilitychange', start);
+  reducedMotion.addEventListener('change', start);
+})();

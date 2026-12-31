@@ -5,9 +5,11 @@ const passwordField = document.querySelector('#password');
 const notice = document.querySelector('#admin-status');
 const visitCounter = document.querySelector('#daily-visitors');
 const visitCount = document.querySelector('#visit-count');
+const storageSize = document.querySelector('#storage-size');
 const ordersList = document.querySelector('#orders');
 const postsList = document.querySelector('#posts');
 const productsList = document.querySelector('#admin-products');
+const commentList = document.querySelector('#admin-comments');
 const publishForm = document.querySelector('#publish-media');
 const freePhotoForm = document.querySelector('#publish-free-photo');
 const freePhotoList = document.querySelector('#admin-free-photos');
@@ -149,6 +151,7 @@ function setSignedIn(signedIn, canManage = false) {
     postsList.querySelectorAll('form').forEach((form) => audioRecorders.get(form)?.clear());
     postsList.replaceChildren();
     productsList.replaceChildren();
+    commentList.replaceChildren();
     newsList.replaceChildren();
     problemList.replaceChildren();
     freePhotoItems = [];
@@ -247,6 +250,39 @@ function renderOrder(order) {
   card.append(element('h3', order.name), contact, reference, items,
     element('p', 'Нийт ' + currency.format(order.total) + ' ₮'), actions);
   return card;
+}
+
+function renderComments(comments) {
+  if (!comments.length) {
+    commentList.replaceChildren(element('p', 'Сэтгэгдэл алга байна.'));
+    return;
+  }
+  commentList.replaceChildren(...comments.map((comment) => {
+    const card = element('article', undefined, 'card admin-item');
+    const where = (comment.section === 'product' ? 'Дуран: ' : 'Зураг: ') + comment.target;
+    const remove = element('button', 'Устгах', 'outline delete-button');
+    remove.type = 'button';
+    remove.setAttribute('aria-label', comment.author + '-ийн сэтгэгдлийг устгах');
+    remove.onclick = async () => {
+      if (!window.confirm(comment.author + '-ийн сэтгэгдлийг бүрмөсөн устгах уу?')) return;
+      remove.disabled = true;
+      try {
+        await request('comments/' + comment.section + '/' + comment.id, null, 'DELETE');
+        card.remove();
+        if (!commentList.children.length) commentList.append(element('p', 'Сэтгэгдэл алга байна.'));
+        notice.textContent = 'Сэтгэгдлийг устгалаа.';
+      } catch (error) {
+        notice.textContent = error.message;
+        remove.disabled = false;
+      }
+    };
+    const actions = element('div', undefined, 'admin-actions');
+    actions.append(remove);
+    card.append(element('h3', comment.author), element('p', where, 'muted'),
+      element('p', dateFormat.format(new Date(comment.created)), 'muted'),
+      element('p', comment.body, 'preserve-lines'), actions);
+    return card;
+  }));
 }
 
 function renderPost(post) {
@@ -1088,7 +1124,7 @@ login.onsubmit = async (event) => {
     sessionToken = token;
     passwordField.value = '';
     const canManage = account === 'admin';
-    const {orders = [], media = [], freePhotos = [], products = [], news = [], problems = [], ad, secondAd, advice = [], visits} = await request('dashboard');
+    const {orders = [], media = [], freePhotos = [], products = [], news = [], problems = [], ad, secondAd, advice = [], visits, comments = [], storageBytes = 0} = await request('dashboard');
     setSignedIn(true, canManage);
     freePhotoItems = freePhotos;
     renderFreePhotoList();
@@ -1109,9 +1145,12 @@ login.onsubmit = async (event) => {
       postsList.replaceChildren(...(media.length ? media.map(renderPost) : [element('p', 'Галерейд нийтлэл алга байна.')]));
       productItems = products;
       renderProducts();
+      renderComments(comments);
       ads = {1:ad, 2:secondAd};
       fillAd(ads[adForm.elements.slot.value]);
       visitCount.textContent = currency.format(visits.count);
+      storageSize.textContent = 'Мэдээллийн сан: ' + (storageBytes >= 1024 ** 3
+        ? (storageBytes / 1024 ** 3).toFixed(2) + ' ГБ' : (storageBytes / 1024 ** 2).toFixed(1) + ' МБ');
     }
     showPanel(menu[0]);
     logout.focus();
@@ -1128,3 +1167,41 @@ logout.onclick = () => {
   setSignedIn(false);
   notice.textContent = '';
 };
+
+// ---- File pickers in Mongolian ---------------------------------------------------------------
+// The browser's own file box says "Choose File / No file chosen" in the computer's language.
+// Each one gets a Mongolian button and file name next to it; the real input stays for keyboard,
+// validation and uploads. Admin code also clears inputs directly, so names are re-read regularly.
+const filePickLabel = (input) => {
+  const files = [...(input.files || [])];
+  if (!files.length) return input.multiple ? 'Файл сонгоогүй (хэд хэдийг сонгож болно)' : 'Файл сонгоогүй';
+  return files.length === 1 ? files[0].name : files.length + ' файл сонгосон';
+};
+
+function refreshFilePicks() {
+  for (const input of document.querySelectorAll('input[type="file"][data-pick]')) {
+    const name = input.nextElementSibling?.querySelector('.file-pick-name');
+    const text = filePickLabel(input);
+    if (name && name.textContent !== text) name.textContent = text;
+  }
+}
+
+function enhanceFilePicks(root = document) {
+  for (const input of root.querySelectorAll('input[type="file"]:not([data-pick])')) {
+    input.dataset.pick = '';
+    input.classList.add('file-pick-input');
+    const pick = document.createElement('span');
+    pick.className = 'file-pick';
+    pick.setAttribute('aria-hidden', 'true');
+    pick.innerHTML = '<span class="file-pick-button">Файл сонгох</span><span class="file-pick-name"></span>';
+    if (!input.closest('label')) pick.addEventListener('click', () => input.click());
+    input.after(pick);
+  }
+  refreshFilePicks();
+}
+
+enhanceFilePicks();
+document.addEventListener('change', (event) => { if (event.target.matches?.('input[type="file"]')) refreshFilePicks(); });
+document.addEventListener('reset', () => setTimeout(refreshFilePicks));
+new MutationObserver(() => enhanceFilePicks()).observe(document.body, {childList:true, subtree:true});
+setInterval(() => { if (!document.hidden) refreshFilePicks(); }, 700);

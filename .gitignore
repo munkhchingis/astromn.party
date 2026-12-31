@@ -12,3 +12,12 @@ node_modules/
 /assistant2-password.json
 
 /n8n/n8n/data/
+
+# Source photos not used by the site (kept locally, not in git)
+/chuluut/
+
+# OS and editor clutter, logs
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log

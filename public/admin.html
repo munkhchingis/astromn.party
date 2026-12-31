@@ -1,16 +1,17 @@
 <!doctype html>
 <html lang="mn">
 <head>
+<link rel="icon" href="/assets/logo-mark.svg" type="image/svg+xml">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Админ хэсэг — AstroMN-АСТРО-МАРТ</title>
-  <link rel="stylesheet" href="/style.css?v=10">
-  <script src="/admin.js?v=8" defer></script>
+  <title>Админ хэсэг — AstroMN</title>
+  <link rel="stylesheet" href="/style.css?v=29">
+  <script src="/admin.js?v=10" defer></script>
 </head>
 <body>
   <header class="top">
     <div class="wrap bar">
-      <a class="logo" href="/">AstroMN-АСТРО-МАРТ</a>
+      <a class="logo" href="/" aria-label="АСТРО-МАРТ — нүүр хуудас"><img class="logo-bear" src="/assets/logo-bear.svg" width="876" height="601" alt=""><span class="logo-text" aria-hidden="true"><span class="logo-word">АСТРО-<span>МАРТ</span></span></span></a>
       <a href="/">Сайт руу буцах</a>
     </div>
   </header>
@@ -34,6 +35,7 @@
     <div id="daily-visitors" class="card daily-visitors" hidden>
       <span>Өнөөдрийн зочин</span>
       <strong id="visit-count">0</strong>
+      <small id="storage-size" class="muted"></small>
     </div>
     <div id="dashboard" hidden>
       <nav class="admin-menu" aria-label="Админы цэс">
@@ -46,6 +48,7 @@
         <button type="button" data-panel="problem-panel" aria-controls="problem-panel" aria-pressed="false">Одон орны бодлого</button>
         <button type="button" data-panel="product-panel" aria-controls="product-panel" aria-pressed="false">Дуран</button>
         <button type="button" data-panel="order-panel" aria-controls="order-panel" aria-pressed="false">Захиалга</button>
+        <button type="button" data-panel="comment-panel" aria-controls="comment-panel" aria-pressed="false">Сэтгэгдэл</button>
       </nav>
       <section id="hero-panel" aria-labelledby="hero-editor-title" hidden>
         <h2 id="hero-editor-title">Нүүр видео</h2>
@@ -220,6 +223,11 @@
           <p role="status"></p>
         </form>
         <div id="admin-products" class="admin-list"></div>
+      </section>
+      <section id="comment-panel" aria-labelledby="comment-title" hidden>
+        <h2 id="comment-title">Сэтгэгдэл</h2>
+        <p class="muted">Дуран болон галерейн зураг дээр үлдээсэн сэтгэгдэл. Шинэ нь эхэндээ.</p>
+        <div id="admin-comments" class="admin-list"></div>
       </section>
     </div>
   </main>
