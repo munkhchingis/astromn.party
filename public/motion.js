@@ -1,5 +1,5 @@
 // Motion experiment (branch 27.01.02-motion). Loads after app.js and uses its helpers (byId, element,
-// api, reducedMotion, moonNow, moonPath, showProduct…). Each effect is its own block, so any one of
+// api, reducedMotion, moonNow, moonPath…). Each effect is its own block, so any one of
 // them can be deleted alone. ?motion=off shows the page without them; ?intro replays the preloader.
 if (document.documentElement.classList.contains('motion')) (() => {
   const root = document.documentElement;
@@ -151,65 +151,6 @@ if (document.documentElement.classList.contains('motion')) (() => {
       line.animate([{transform:'scale(' + scale + ')'}, {transform:'translate(' + x + 'px,' + y + 'px) scale(1)'}], timing).onfinish = end;
     });
   })();
-
-  // ---- 3. Orbiting images: real shop photos around tonight's Moon; a click opens the telescope.
-  // Hidden from screen readers and the keyboard: the same telescopes are listed right below.
-  api('/catalog.json').then((products) => {
-    const scopes = products.filter((item) => item.image);
-    if (scopes.length < 3) return;
-    const stage = element('div', 'scope-orbit');
-    stage.setAttribute('aria-hidden', 'true');
-    stage.innerHTML = '<svg class="orbit-path"><ellipse cx="50%" cy="50%"/></svg>' + moonSvg().replace('<svg', '<svg class="orbit-moon"');
-    const path = stage.querySelector('ellipse');
-    const nodes = scopes.map((item) => {
-      const button = element('button', 'orbit-scope');
-      button.type = 'button';
-      button.tabIndex = -1;
-      button.title = productName(item.name).name;
-      const image = element('img');
-      image.alt = '';
-      loadPhoto(image, item.image);
-      button.append(image);
-      button.onclick = () => showProduct(item);
-      stage.append(button);
-      return button;
-    });
-    byId('products').before(stage);
-    let angle = .6, speed = 1, last = 0, frame = 0, rx = 0, ry = 0, shown = false;
-    function place() {
-      nodes.forEach((node, index) => {
-        const at = angle + index / nodes.length * Math.PI * 2;
-        const near = (Math.sin(at) + 1) / 2; // 0 behind the Moon, 1 in front of it
-        node.style.transform = 'translate(' + (Math.cos(at) * rx).toFixed(1) + 'px,' + (Math.sin(at) * ry).toFixed(1) + 'px) scale(' + (.58 + near * .42).toFixed(3) + ')';
-        node.style.zIndex = Math.round(near * 100);
-        node.style.filter = 'brightness(' + (.5 + near * .5).toFixed(2) + ')';
-      });
-    }
-    function loop(time) {
-      frame = requestAnimationFrame(loop);
-      const step = Math.min(50, time - (last || time));
-      last = time;
-      speed += ((stage.matches(':hover') || modal.hasAttribute('open') ? 0 : 1) - speed) * .08; // eases to a stop under the pointer
-      angle += step * speed * Math.PI * 2 / 36000; // one turn in 36 seconds
-      place();
-    }
-    function run() {
-      cancelAnimationFrame(frame);
-      last = 0;
-      if (shown && !document.hidden && !reducedMotion.matches) frame = requestAnimationFrame(loop);
-    }
-    new ResizeObserver(() => {
-      const size = nodes[0].offsetWidth;
-      rx = Math.max(0, Math.min(430, stage.clientWidth / 2 - size / 2 - 4));
-      ry = Math.max(0, stage.clientHeight / 2 - size / 2 - 4);
-      path.setAttribute('rx', rx);
-      path.setAttribute('ry', ry);
-      place();
-    }).observe(stage);
-    new IntersectionObserver(([entry]) => { shown = entry.isIntersecting; run(); }).observe(stage);
-    document.addEventListener('visibilitychange', run);
-    reducedMotion.addEventListener('change', run);
-  }).catch(() => {});
 
   // ---- 5. Travelling deck: the problem cards start as one pile and travel to their places, the
   // first time Бодлого opens and on every page change. Searching and filtering stay instant.

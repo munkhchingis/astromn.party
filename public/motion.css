@@ -83,20 +83,6 @@
 @keyframes intro-back { to { visibility: visible; } }
 @media (max-width: 760px) { .intro-line { width: calc(100vw - 60px); --intro-scale: 1; } }
 
-/* ---- 3. Orbiting images: the shop's telescopes circle tonight's Moon ---- */
-.scope-orbit { position: relative; height: clamp(230px, 27vw, 320px); margin-top: 18px; overflow: hidden; }
-.scope-orbit > * { position: absolute; left: 50%; top: 50%; }
-.scope-orbit .orbit-path { width: 100%; height: 100%; left: 0; top: 0; }
-.orbit-path ellipse { fill: none; stroke: var(--line-strong); stroke-dasharray: 2 7; stroke-linecap: round; }
-.scope-orbit .orbit-moon { width: clamp(84px, 10vw, 124px); transform: translate(-50%, -50%); z-index: 50; pointer-events: none; }
-.orbit-moon .moon-dark { fill: #131c33; }
-.orbit-scope {
-  width: clamp(76px, 9vw, 112px); aspect-ratio: 1; margin: calc(clamp(76px, 9vw, 112px) / -2) 0 0 calc(clamp(76px, 9vw, 112px) / -2);
-  padding: 0; border: 1px solid var(--line-strong); border-radius: 50%; overflow: hidden; background: var(--panel); will-change: transform;
-}
-.orbit-scope:hover { border-color: var(--accent); }
-.orbit-scope img { display: block; width: 100%; height: 100%; object-fit: cover; }
-
 /* ---- 7. Paint reveal: wipe the city light off the same sky ---- */
 .paint-sky { position: relative; height: clamp(260px, 32vw, 400px); margin-top: 18px; overflow: hidden; border-radius: var(--radius); background: var(--bg-deep); }
 .paint-sky canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
