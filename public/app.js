@@ -1788,9 +1788,14 @@ Promise.all([refreshGallery(), loadFreePhotos()]).then(() => {
 openVideoLink();
 loadShop();
 setupNewsDates();
-refreshAds();
-setInterval(refreshAds, 60000);
-document.addEventListener('visibilitychange', refreshAds);
+// Ads are switched off on the public site for now. The admin panel, /api/ads and the stored ads are
+// kept; set this to true to show them again.
+const showAds = false;
+if (showAds) {
+  refreshAds();
+  setInterval(refreshAds, 60000);
+  document.addEventListener('visibilitychange', refreshAds);
+}
 loadAdvice();
 loadProblems();
 
