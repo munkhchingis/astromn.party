@@ -522,6 +522,8 @@ const publicFiles = {
   '/index.html':['index.html','text/html; charset=utf-8'],
   '/style.css':['style.css','text/css; charset=utf-8'],
   '/app.js':['app.js','text/javascript; charset=utf-8'],
+  '/motion.css':['motion.css','text/css; charset=utf-8'],
+  '/motion.js':['motion.js','text/javascript; charset=utf-8'],
   '/challenges.json':['challenges.json','application/json; charset=utf-8'],
   '/assets/quiet-space.jpg':['assets/quiet-space.jpg','image/jpeg'],
   '/assets/logo-mark.svg':['assets/logo-mark.svg','image/svg+xml'],
