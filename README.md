@@ -10,6 +10,8 @@ astronomy problems and news. Plain Node.js server with a single SQLite database,
 | `lib/` | Server helpers: live streams, news pictures |
 | `public/` | Everything a browser may download: pages, scripts, styles, fonts, logo, intro video. Nothing else is served. |
 | `catalog.json` | Starter shop products, used only when the database is new |
+| `public/challenges.json` | Observing challenges: monthly ones (a `year` field limits one to that year, for planet events) and weekly ones picked by the Moon's phase. Edit the file to change them. |
+| `problems.json` | Starter astronomy problems, added once on the first start that has this file (same titles skipped) |
 | `.data/` | **The site's content** (database, passwords, backups). Not in git; never delete it. |
 | `AstroMN.cmd`, `launcher.ps1` | Shop PC launcher window |
 | `install-autostart.ps1` | Shop PC: start at sign-in, restart after crashes |

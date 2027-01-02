@@ -7,17 +7,17 @@
 <link rel="icon" href="/assets/logo-mark.svg" type="image/svg+xml">
 <meta name="description" content="Одон орон сонирхогчдын зураг, видео, ажиглалтын зөвлөгөө, дурангийн дэлгүүр.">
 <title>AstroMN — Одон орон сонирхогчдын сайт</title>
-<link rel="stylesheet" href="style.css?v=38">
-<script src="app.js?v=38" defer></script>
+<link rel="stylesheet" href="style.css?v=41">
+<script src="app.js?v=42" defer></script>
 </head>
 <body>
 <canvas id="sky" aria-hidden="true"></canvas>
 <header class="top"><div class="wrap bar">
 <a class="logo" href="/" aria-label="АСТРО-МАРТ — нүүр хуудас"><img class="logo-bear" src="/assets/logo-bear.svg" width="876" height="601" alt=""><span class="logo-text" aria-hidden="true"><span class="logo-word">АСТРО-<span>МАРТ</span></span><span class="logo-tagline">Монголын тэнгэрээс орчлон ертөнц рүү</span></span></a>
-<nav aria-label="Үндсэн цэс"><a href="#photos">Зураг</a><a href="#videos">Видео</a><a href="#shop">Дурангийн дэлгүүр</a><a id="open-sky" href="https://stellarium.com/sky/" aria-haspopup="dialog">Одот тэнгэр</a><a href="#learn">Мэдлэг</a><a href="#problems">Одон орны бодлого</a><a href="#games">Тоглоом</a><a href="#news">Мэдээ</a></nav>
+<nav aria-label="Үндсэн цэс"><a href="#photos" data-tab="gallery">Галерей</a><a href="#shop" data-tab="shop">Дэлгүүр</a><a href="#learn" data-tab="observe">Ажиглалт</a><a href="#problems" data-tab="study">Бодлого</a><a href="#games" data-tab="games">Тоглоом</a><a href="#news" data-tab="news" class="tab-news">Мэдээ</a></nav>
 </div></header>
 <main>
-<section class="hero" aria-labelledby="hero-title">
+<section class="hero" aria-labelledby="hero-title" data-view="gallery">
 <video id="hero-video" muted loop playsinline preload="none" aria-hidden="true"></video>
 <div class="shade"></div>
 <div class="wrap hero-content">
@@ -25,16 +25,16 @@
 <p class="intro">Авсан зураг, бичлэгээ хуваалцаж, тэнгэр ажиглах зөвлөгөө уншаарай.</p>
 <div class="actions"><a class="button primary" href="#photos">Галерей үзэх</a></div>
 <dl class="sky-readout" aria-label="Өнөө шөнийн тэнгэр, Улаанбаатар">
-  <div><dt>Байршил</dt><dd>47°55′ N · 106°55′ E</dd></div>
-  <div><dt>Улаанбаатарын цаг</dt><dd id="sky-time">—</dd></div>
-  <div><dt>Сар</dt><dd id="sky-moon">—</dd></div>
+  <div><dt>Улаанбаатар</dt><dd class="reading">47°55′ N · 106°55′ E</dd></div>
+  <div><dt>Цаг</dt><dd class="reading" id="sky-time">—</dd></div>
+  <div class="sky-moon"><dt>Сар</dt><dd><svg class="moon-disc" id="sky-moon-disc" viewBox="-1.1 -1.1 2.2 2.2" aria-hidden="true"><circle class="moon-dark" r="1"/><path class="moon-lit" d="M0,-1Z"/><circle class="moon-rim" r="1"/></svg><span id="sky-moon">—</span></dd></div>
   <div><dt>Харанхуй тэнгэр</dt><dd id="sky-dark">—</dd></div>
 </dl>
 </div>
 <details class="holiday-music" open>
   <summary><span>♫ Шинэ жилийн мэнд!</span><strong>Ж.Чулуун · «Уран хас» вальс</strong></summary>
   <iframe title="Ж.Чулууны «Уран хас» балетын вальс" src="https://www.youtube-nocookie.com/embed/2Shld7pedYI?autoplay=1&amp;loop=1&amp;playlist=2Shld7pedYI&amp;playsinline=1" allow="autoplay; encrypted-media; fullscreen" referrerpolicy="strict-origin-when-cross-origin"></iframe>
-  <small>Ая эхлэхгүй бол ▶ дарна уу. <a href="https://www.youtube.com/watch?v=33Shld7pedYI" target="_blank" rel="noopener">YouTube ↗</a></small>
+  <small>Ая эхлэхгүй бол ▶ дарна уу. <a href="https://www.youtube.com/watch?v=2Shld7pedYI" target="_blank" rel="noopener">YouTube ↗</a></small>
 </details>
 </div>
 </section>
@@ -47,7 +47,7 @@
         <div class="ad-banner" id="ad-banner-2" hidden></div>
       </div>
     </aside>
-    <section class="wrap block" id="shop">
+    <section class="wrap block" id="shop" data-view="shop">
       <div class="section-head">
         <div>
           <h2>Дурангийн дэлгүүр</h2>
@@ -61,34 +61,60 @@
       <div class="product-track" id="products" role="region" aria-label="Дурангийн жагсаалт"></div>
       <p class="muted" id="shop-status" role="status"></p>
     </section>
-    <section class="wrap block media-gallery" id="photos" aria-labelledby="photos-title">
+    <section class="wrap block media-gallery" id="photos" aria-labelledby="photos-title" data-view="gallery">
       <span id="gallery" aria-hidden="true"></span>
       <div class="section-head"><h2 id="photos-title">Зураг</h2></div>
       <div class="grid"></div><p role="status"></p>
       <div class="gallery-pages"></div>
     </section>
-    <section class="wrap block media-gallery" id="videos" aria-labelledby="videos-title">
+    <section class="wrap block media-gallery" id="videos" aria-labelledby="videos-title" data-view="gallery">
       <div class="section-head"><h2 id="videos-title">Видео</h2>
       </div>
       <div class="grid"></div><p role="status"></p>
       <div class="gallery-pages"></div>
     </section>
-    <section class="knowledge" id="learn">
+    <section class="knowledge" id="learn" data-view="observe">
       <div class="wrap block">
-        <h2>Ажиглалтын зөвлөгөө</h2>
+        <div class="section-head">
+          <h2>Ажиглалтын зөвлөгөө</h2>
+          <a class="outline" id="open-sky" href="https://stellarium.com/sky/" aria-haspopup="dialog">Одот тэнгэр</a>
+        </div>
         <div class="grid" id="articles"></div>
       </div>
     </section>
-    <section class="wrap block" id="problems" aria-labelledby="problems-title">
+    <section class="wrap block" id="challenges" aria-labelledby="challenges-title" data-view="observe">
+      <div class="section-head">
+        <div>
+          <h2 id="challenges-title">Ажиглалтын сорил</h2>
+          <p class="muted">Долоо хоног, сар бүрийн шинэ зорилт. Харсан бол тэмдэглээрэй: тэмдэглэл зөвхөн энэ төхөөрөмж дээр хадгалагдана.</p>
+        </div>
+      </div>
+      <div class="challenge-group" id="challenge-week" aria-labelledby="challenge-week-title">
+        <div class="challenge-group-head">
+          <h3 id="challenge-week-title">Энэ долоо хоногийн сорил</h3>
+          <p class="challenge-reading" id="challenge-week-reading"></p>
+        </div>
+        <div class="challenge-list" id="challenge-week-list"></div>
+      </div>
+      <div class="challenge-group" id="challenge-month" aria-labelledby="challenge-month-title">
+        <div class="challenge-group-head">
+          <h3 id="challenge-month-title">Сарын сорил</h3>
+          <p class="challenge-reading" id="challenge-month-progress" role="status"></p>
+          <div class="challenge-month-nav" role="group" aria-label="Сар солих">
+            <button class="outline" type="button" id="challenge-month-prev" aria-controls="challenge-month-list">Өмнөх сар</button>
+            <button class="outline" type="button" id="challenge-month-next" aria-controls="challenge-month-list">Дараах сар</button>
+          </div>
+        </div>
+        <div class="challenge-list" id="challenge-month-list"></div>
+      </div>
+      <p class="muted" id="challenges-status" role="status"></p>
+    </section>
+    <section class="wrap block" id="problems" aria-labelledby="problems-title" data-view="study">
       <div class="section-head">
         <div>
           <h2 id="problems-title">Одон орны бодлого</h2>
-          <p class="muted">Даваа, Пүрэв гараг бүр Улаанбаатарын цагаар 03:00-д шинэ бодлого гарна.</p>
+          <p class="muted">Даваа, Пүрэв гараг бүр Улаанбаатарын цагаар 03:00-д шинэ бодлого гарна. Өмнөх бодлогуудыг ч хүссэн үедээ бодож, хариугаа илгээж болно.</p>
         </div>
-      </div>
-      <div id="problems-scope" class="observation-choices" role="group" aria-label="Бодлого сонгох" hidden>
-        <button type="button" class="outline" id="problems-latest" aria-pressed="true">Шинэ бодлого</button>
-        <button type="button" class="outline" id="problems-archive" aria-pressed="false">Архив</button>
       </div>
       <div id="problems-filters" hidden>
         <label>Бодлого хайх<input type="search" id="problems-query" placeholder="Нэр, өгөгдлөөр хайх"></label>
@@ -100,12 +126,12 @@
       <div class="grid problems-grid" id="problems-list"></div>
       <div id="problems-pages"></div>
     </section>
-    <section class="wrap block" id="games" aria-label="Тоглоом">
+    <section class="wrap block" id="games" aria-label="Тоглоом" data-view="games">
       <h2>Тоглоом</h2><p class="muted">Биптэй хамт сансарт • Даалгавар бүрээс нэг од цуглуулаарай!</p>
       <div id="station"></div>
     </section>
   </div>
-  <aside class="wrap side-panel news-panel" id="news" aria-labelledby="news-title">
+  <aside class="wrap side-panel news-panel" id="news" aria-labelledby="news-title" data-view="news">
     <h2 id="news-title">Шинэ мэдээ</h2>
     <div class="news-date-filter">
       <label for="news-date">Өдрөөр үзэх (сүүлийн 10 хоног)</label>
@@ -120,7 +146,7 @@
     <div id="news-pages"></div>
   </aside>
   <div class="side-rail">
-    <aside class="wrap side-panel free-photos" id="free-photos-panel" aria-labelledby="free-photos-title" hidden>
+    <aside class="wrap side-panel free-photos" id="free-photos-panel" aria-labelledby="free-photos-title" data-view="gallery" hidden>
       <h2 id="free-photos-title">Чөлөөт зураг</h2>
       <div class="free-photo-slideshow" id="free-photo-slideshow">
         <button class="free-photo" id="free-photo" type="button"></button>
@@ -132,14 +158,16 @@
       </div>
       <a href="#photos">Бүх зураг үзэх</a>
     </aside>
-    <aside class="wrap side-panel iss-live" id="live-stream-panel" aria-labelledby="iss-live-title">
+    <aside class="wrap side-panel iss-live" id="live-stream-panel" aria-labelledby="iss-live-title" data-view="news">
       <h2 id="iss-live-title">Сансрын шууд дамжуулалт</h2>
-      <div class="live-stream-tabs" role="group" aria-label="Дамжуулалт сонгох">
-        <button class="outline" type="button" data-live-channel="iss" aria-pressed="true">ОУСС</button>
-        <button class="outline" type="button" data-live-channel="nasa" aria-pressed="false">NASA</button>
-        <button class="outline" type="button" data-live-channel="spacex" aria-pressed="false">SpaceX</button>
+      <div class="live-stream-bar">
+        <div class="live-stream-tabs" role="group" aria-label="Дамжуулалт сонгох">
+          <button class="outline" type="button" data-live-channel="iss" aria-pressed="true">ОУСС</button>
+          <button class="outline" type="button" data-live-channel="nasa" aria-pressed="false">NASA</button>
+          <button class="outline" type="button" data-live-channel="spacex" aria-pressed="false">SpaceX</button>
+        </div>
+        <p class="live-stream-status muted" id="live-stream-status" role="status">Шалгаж байна…</p>
       </div>
-      <p class="live-stream-status muted" id="live-stream-status" role="status">Шууд төлөв шалгаж байна…</p>
       <iframe
         id="iss-live-frame"
         class="youtube-player iss-live-frame"
@@ -148,12 +176,10 @@
         allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture"
         referrerpolicy="strict-origin-when-cross-origin"
         allowfullscreen hidden></iframe>
-      <p class="muted iss-live-subtitle" id="live-stream-description"></p>
       <div class="iss-live-actions">
         <button class="outline" id="iss-live-expand" type="button" hidden>Томоор үзэх</button>
         <button class="outline" id="iss-live-alternate" type="button" hidden>Өөр камераар үзэх</button>
-        <a id="live-stream-link" href="https://www.youtube.com/watch?v=zY-ep8L9KGQ" target="_blank" rel="noopener noreferrer">YouTube дээр үзэх</a>
-        <a id="live-stream-schedule" href="https://www.nasa.gov/live/" target="_blank" rel="noopener noreferrer">NASA-ийн албан ёсны хуудас</a>
+        <a id="live-stream-schedule" href="https://www.nasa.gov/live/" target="_blank" rel="noopener noreferrer" hidden>NASA-ийн албан ёсны хуудас</a>
       </div>
     </aside>
   </div>

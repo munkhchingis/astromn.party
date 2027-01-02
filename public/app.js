@@ -13,6 +13,89 @@ let media = [];
 let galleryLoaded = false;
 try { localStorage.removeItem('astromn-cart'); } catch {}
 
+// Sticky header: publish its height so menu jumps and the sticky side columns clear it.
+(() => {
+  const header = document.querySelector('.top');
+  if (!header) return;
+  const update = () => document.documentElement.style.setProperty('--header-height', header.offsetHeight + 'px');
+  update();
+  if ('ResizeObserver' in window) new ResizeObserver(update).observe(header);
+})();
+
+// Tabs: the page is split into views instead of one long scroll. Every element with
+// data-view="<name>" belongs to that view; the header menu (a bottom tab bar on phones)
+// switches between them. Section links keep working: #videos opens the gallery view and
+// scrolls to the videos, a shared link opens the right view, and Back moves between views.
+// Hashes that are not section ids (#watch=…, #gallery-video=…) leave the view alone.
+// On wide screens the side panels (news, live stream, free photos) stay beside every view
+// and the "Мэдээ" tab is hidden; below 1280px they belong to their own views.
+(() => {
+  const tabs = [...document.querySelectorAll('.bar nav a[data-tab]')];
+  if (!tabs.length) return;
+  const wide = window.matchMedia('(min-width: 1280px)');
+  let current = tabs[0].dataset.tab;
+  let fromTab = false;
+
+  // Only top-level sections are views: the game also keeps its own state in a data-view attribute
+  // (on .orbit, inside #games), and hiding that would blank the game after any tab change.
+  const views = () => document.querySelectorAll('[data-view]:not([data-view] [data-view])');
+
+  function viewFor(id) {
+    if (!id) return null;
+    if (id.startsWith('problem=')) return 'study'; // a shared link to one problem
+    let target = null;
+    try { target = document.getElementById(decodeURIComponent(id)); } catch {}
+    if (!target) return null;
+    return [...views()].find((part) => part.contains(target))?.dataset.view || null;
+  }
+
+  function apply() {
+    const view = current === 'news' && wide.matches ? tabs[0].dataset.tab : current;
+    for (const part of views()) {
+      const besideEveryView = wide.matches && part.classList.contains('side-panel');
+      part.classList.toggle('view-hidden', !besideEveryView && part.dataset.view !== view);
+    }
+    for (const tab of tabs) {
+      if (tab.dataset.tab === view) tab.setAttribute('aria-current', 'page');
+      else tab.removeAttribute('aria-current');
+    }
+    document.documentElement.dataset.tab = view; // style.css gives each tab its own highlight colour
+    // The New Year music lives in the Галерей hero: close it (its toggle handler unloads the player)
+    // when that tab is hidden, so it neither plays out of sight nor autoplays behind another tab.
+    const music = document.querySelector('.holiday-music');
+    if (music?.open && music.closest('.view-hidden')) music.open = false;
+  }
+
+  function route() {
+    const id = location.hash.slice(1);
+    // No hash (Back to the first page) means the default tab, not whichever tab was open last.
+    const view = viewFor(id) || (id ? null : tabs[0].dataset.tab);
+    if (view) current = view;
+    apply();
+    if (fromTab || !id) window.scrollTo(0, 0);
+    else if (view) document.getElementById(decodeURIComponent(id))?.scrollIntoView();
+    fromTab = false;
+  }
+
+  // A tab click updates the address itself (pushState) rather than following the link: the
+  // browser's own jump to the section could land after ours and leave the new view half
+  // scrolled. Back and Forward arrive as popstate/hashchange and open the right view.
+  for (const tab of tabs) {
+    tab.addEventListener('click', (event) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      const href = tab.getAttribute('href');
+      if (location.hash !== href) history.pushState(null, '', href);
+      fromTab = true;
+      route();
+    });
+  }
+  window.addEventListener('hashchange', route);
+  window.addEventListener('popstate', route);
+  wide.addEventListener('change', apply);
+  route();
+})();
+
 function element(tag, className, content) {
   const item = document.createElement(tag);
   if (className) item.className = className;
@@ -21,6 +104,7 @@ function element(tag, className, content) {
 }
 
 function show(title, ...children) {
+  modal.classList.remove('is-wide'); // only the telescope popup widens it again
   const heading = element('h2', '', title);
   heading.id = 'modal-title';
   modalBody.replaceChildren(heading, ...children);
@@ -702,11 +786,137 @@ function articleContent({title,summary,body,source,imageSrc,video,audioSrc,creat
   return content;
 }
 
+// Observing-tip diagrams: annotated line drawings keyed by advice id, coloured only through
+// the .tip-figure classes in style.css. The tips list shows a small copy without labels; the
+// tip itself shows the labelled diagram. Trusted constants, so innerHTML is safe here.
+const tipDiagrams = {
+  moon: `<svg viewBox="0 0 320 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="t-moon"><title id="t-moon">Баруун талаасаа гэрэлтсэн хагас сарны гэрэл сүүдрийн зааг дээрх тогоог томруулж, тогооны дотор нарны талын ирмэгийн дор унасан сүүдэр, төв оргилын зүүн тийш унасан сүүдрийг харуулсан зураг.</title>
+<circle cx="178" cy="24" r=".8" class="d-dot"/><circle cx="196" cy="58" r="1" class="d-dot"/><circle cx="20" cy="40" r=".8" class="d-dot"/><circle cx="300" cy="186" r="1" class="d-dot"/><circle cx="174" cy="160" r=".8" class="d-dot"/>
+<circle cx="92" cy="98" r="68" class="d-faint d-dark"/>
+<path class="d-lit" d="M92 30A68 68 0 0 1 92 166A8 68 0 0 0 92 30Z"/>
+<path class="d-line" d="M92 30A68 68 0 0 1 92 166"/>
+<circle cx="134" cy="60" r="7" class="d-faint"/><circle cx="146" cy="104" r="5" class="d-faint"/><circle cx="150" cy="74" r="3" class="d-faint"/><circle cx="113" cy="110" r="3" class="d-faint"/>
+<circle cx="124" cy="134" r="9" class="d-faint"/><path class="d-dark" d="M124 125A9 9 0 0 1 124 143A6 9 0 0 0 124 125Z"/>
+<path class="d-faint d-dash" d="M118 82L209 103"/>
+<circle cx="110" cy="80" r="6" class="d-line"/><path class="d-dark" d="M110 74A6 6 0 0 1 110 86A2 6 0 0 0 110 74Z"/>
+<path class="d-accent" d="M92 30A8 68 0 0 1 92 166"/>
+<circle cx="248" cy="112" r="40" class="d-accent d-lit"/>
+<path class="d-faint d-dark" d="M248 86A26 26 0 0 1 248 138A10 26 0 0 0 248 86Z"/>
+<circle cx="248" cy="112" r="26" class="d-line"/>
+<path class="d-dark" d="M245 110L225 112.5L245 115Z"/><circle cx="246" cy="112.5" r="2.5" class="d-dot"/>
+<circle cx="232" cy="141" r="3" class="d-faint"/>
+<path class="d-line" d="M314 32H266M272 28L266 32L272 36M314 44H278M284 40L278 44L284 48"/>
+<text x="314" y="20" text-anchor="end" class="d-label">Нарны гэрэл</text>
+<text x="8" y="16" class="d-reading">Бага өсгөлт</text>
+<path class="d-faint d-leader" d="M66 176L95 152"/>
+<text x="8" y="188" class="d-label">Гэрэл сүүдрийн зааг</text>
+<text x="248" y="170" text-anchor="middle" class="d-label">Нэг тогоонд төвлөр</text>
+</svg>`,
+  'star-photos': `<svg viewBox="0 0 320 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="t-star-photos"><title id="t-star-photos">Штатив дээр бэхэлсэн камер тод од руу чиглэж, туршилтын гурван кадрт од цэг, бүдэг толбо, зураас болж харагдах жишээ.</title>
+<circle cx="100" cy="36" r="1" class="d-dot"/><circle cx="122" cy="60" r=".8" class="d-dot"/><circle cx="212" cy="42" r=".8" class="d-dot"/><circle cx="246" cy="30" r="1" class="d-dot"/><circle cx="286" cy="16" r=".8" class="d-dot"/><circle cx="302" cy="58" r="1" class="d-dot"/><circle cx="262" cy="74" r=".8" class="d-dot"/>
+<path class="d-faint" d="M14 178H110M60 140V175"/>
+<path class="d-line" d="M60 126V140M51 140H69M55 140L33 177M65 140L87 177"/>
+<g transform="translate(58 120) rotate(-32)"><rect x="-17" y="-11" width="34" height="22" rx="2" class="d-line d-dark"/><path class="d-line" d="M-12 -11L-9 -16H-1L2 -11M6 -11V-14H13V-11"/><path class="d-line d-dark" d="M17 -7H26V-9H31V9H26V7H17Z"/></g>
+<path class="d-faint d-dash" d="M89 101L154 60"/>
+<circle cx="24" cy="76" r="10" class="d-line"/><circle cx="24" cy="76" r="13" class="d-faint"/><path class="d-line" d="M21 59L24 62L27 59"/>
+<text x="24" y="79.5" text-anchor="middle" class="d-reading">M</text>
+<path class="d-faint d-leader" d="M35 85L54 100"/>
+<text x="6" y="51" class="d-label">Гар тохиргоо</text>
+<text x="60" y="192" text-anchor="middle" class="d-label">Тогтвортой суурь</text>
+<circle cx="170" cy="50" r="17" class="d-line d-dash"/><path class="d-line" d="M182 62L192 72"/>
+<path class="d-accent" d="M170 40V44M170 56V60M160 50H164M176 50H180"/><circle cx="170" cy="50" r="3" class="d-dot-accent"/>
+<text x="170" y="22" text-anchor="middle" class="d-label">Тод од дээр фокусла</text>
+<text x="230" y="104" text-anchor="middle" class="d-label">Кадраа томруулж шалга</text>
+<rect x="159" y="116" width="34" height="34" class="d-accent"/><circle cx="176" cy="133" r="2" class="d-dot"/>
+<rect x="213" y="116" width="34" height="34" class="d-line"/><circle cx="230" cy="133" r="10" class="d-lit"/><circle cx="230" cy="133" r="7.5" class="d-lit"/><circle cx="230" cy="133" r="5" class="d-lit"/><circle cx="230" cy="133" r="2.5" class="d-lit"/>
+<rect x="267" y="116" width="34" height="34" class="d-line"/><rect x="276" y="131" width="16" height="4" rx="2" class="d-dot" transform="rotate(-25 284 133)"/>
+<text x="176" y="164" text-anchor="middle" class="d-label">Цэг</text><text x="176" y="177" text-anchor="middle" class="d-label">зөв</text>
+<text x="230" y="164" text-anchor="middle" class="d-label">Толбо</text><text x="230" y="177" text-anchor="middle" class="d-label">фокус</text>
+<text x="284" y="164" text-anchor="middle" class="d-label">Зураас</text><text x="284" y="177" text-anchor="middle" class="d-label">богиносго</text>
+</svg>`,
+  telescopes: `<svg viewBox="0 0 320 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="t-telescopes"><title id="t-telescopes">Урд амсартаа нарны шүүлтүүртэй 70 мм-ийн хөнгөн линзэн дуран ба 150 мм-ийн Добсон дурангийн амсрыг жишин харуулсан зураг.</title>
+<circle class="d-dot" cx="28" cy="26" r="1"/><circle class="d-dot" cx="236" cy="20" r="1"/><circle class="d-dot" cx="300" cy="28" r="1"/>
+<path class="d-faint" d="M20,140H104M212,140H306"/>
+<path class="d-line" d="M57,104L38,140M67,104L86,140M54,104H70"/>
+<path class="d-faint" d="M62,104L63,140M47,124H77"/>
+<rect class="d-line d-dark" x="58" y="94" width="8" height="10"/>
+<g transform="translate(62 92) rotate(-32)">
+<rect class="d-line d-dark" x="-51" y="-2" width="6" height="4"/>
+<rect class="d-line d-dark" x="-45" y="-3" width="7" height="6"/>
+<rect class="d-line d-dark" x="-38" y="-5" width="60" height="10"/>
+<rect class="d-line d-dark" x="22" y="-6" width="12" height="12"/>
+<rect class="d-accent d-dark" x="30" y="-7.5" width="7" height="15"/>
+</g>
+<rect class="d-line" x="218" y="136" width="72" height="4"/>
+<g transform="translate(254 104) rotate(-55)">
+<rect class="d-line d-dark" x="-28" y="-13" width="94" height="26"/>
+<path class="d-faint" d="M56,-13V13M-18,-13V13"/>
+<rect class="d-line d-dark" x="44" y="-18" width="8" height="5"/>
+<rect class="d-line d-dark" x="46" y="-22" width="4" height="4"/>
+</g>
+<path class="d-line d-dark" d="M226,136V104H240A14,14 0 0 0 268,104H282V136Z"/>
+<circle class="d-line d-dark" cx="254" cy="104" r="14"/>
+<circle class="d-dot" cx="254" cy="104" r="1.5"/>
+<circle class="d-line d-lit" cx="135" cy="117.5" r="10.5"/>
+<circle class="d-line d-lit" cx="176" cy="105.5" r="22.5"/>
+<path class="d-faint" d="M124.5,117.5H145.5M153.5,105.5H198.5"/>
+<path class="d-faint d-leader" d="M114,46L95,69"/>
+<text class="d-label" x="118" y="36">Нарны шүүлтүүр</text>
+<text class="d-label" x="118" y="49">зөвхөн урд амсарт</text>
+<text class="d-reading" x="14" y="156">70 мм</text>
+<text class="d-label" x="14" y="170">Сар, гараг · хөнгөн</text>
+<text class="d-reading" x="161" y="156" text-anchor="middle">4.6× гэрэл</text>
+<text class="d-reading" x="306" y="156" text-anchor="end">150 мм</text>
+<text class="d-label" x="306" y="170" text-anchor="end">Бүдэг биет</text>
+<text class="d-label" x="306" y="183" text-anchor="end">харанхуй тэнгэр</text>
+</svg>`,
+  'meteor-showers': `<svg viewBox="0 0 320 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="t-meteor-showers"><title id="t-meteor-showers">Хотын гэрлээс хол хэвтээ сандалд хэвтсэн ажиглагч тэнгэрийг өргөн хүрээгээр харж, солирын зурвасууд нэг цацрагийн цэгээс холдох чиглэлд нисч байгааг харуулсан зураг.</title>
+<g class="d-dot"><circle cx="16" cy="22" r="1"/><circle cx="36" cy="30" r=".8"/><circle cx="140" cy="16" r=".8"/><circle cx="226" cy="14" r="1"/><circle cx="310" cy="44" r=".8"/><circle cx="262" cy="52" r=".8"/><circle cx="20" cy="82" r=".9"/><circle cx="140" cy="100" r=".8"/><circle cx="196" cy="128" r=".9"/><circle cx="88" cy="128" r=".7"/><circle cx="170" cy="140" r=".7"/><circle cx="60" cy="104" r=".8"/><circle cx="182" cy="50" r=".7"/><circle cx="300" cy="72" r=".8"/></g>
+<path class="d-lit" d="M22 160A30 20 0 0 1 82 160Z"/>
+<path class="d-faint d-dash" d="M22 160A30 20 0 0 1 82 160M6 160A46 34 0 0 1 98 160"/>
+<path class="d-faint" d="M34 160V155H38V150H42V156H46V148H50V153H55V157H59V151H63V156H67V160"/>
+<path class="d-line" d="M4 160H316"/>
+<path class="d-faint" d="M78.6 59.8L67.8 64.9M87.1 33.9L80.3 28.1M109.2 28.7L111 21.9M156.2 34L167.8 30.9M143.9 66.6L152.9 70.8M111 87.4L112.7 97.3"/>
+<path class="d-line" d="M67.8 64.9L51.4 72.5M80.3 28.1L68.8 18.4M111 21.9L114.4 9.4M167.8 30.9L190.9 24.7M152.9 70.8L167.4 77.6M112.7 97.3L115.5 113"/>
+<path class="d-faint d-dash" d="M111.7 45.9L152.3 35.1M111.2 51.4L140.2 64.9"/>
+<circle class="d-accent" cx="104" cy="48" r="3.5"/><circle class="d-dot-accent" cx="104" cy="48" r="1"/>
+<path class="d-faint d-dash" d="M276.1 112.2L183 99.1M283.2 107.1L302.8 15.2"/>
+<path class="d-line d-dash" d="M183 99.1A100 100 0 0 1 302.8 15.2"/>
+<path class="d-line" d="M180.7 94.6L183 99.1L186.4 95.4M299.4 11.5L302.8 15.2L298.2 17.2"/>
+<path class="d-line" d="M232 146L266 148L290 121M236 160L240 146.2M268 160L264 147.9M287 160L282 130"/>
+<circle class="d-line" cx="285" cy="116" r="5.5"/>
+<path class="d-line" d="M281 122.5L259 141.5L245 135L231 140M277 127L271 139L262.5 144.5"/>
+<text class="d-label" x="96" y="51" text-anchor="end">Цацрагийн цэг</text>
+<text class="d-label" x="240" y="74" text-anchor="middle">Өргөн хүрээг хар</text>
+<text class="d-label" x="58" y="178" text-anchor="middle">Хотын гэрлээс хол</text>
+<text class="d-reading" x="262" y="176" text-anchor="middle">20–30 мин</text>
+<text class="d-label" x="262" y="189" text-anchor="middle">Нүдээ дасга</text>
+</svg>`,
+};
+
+function tipFigure(id, large) {
+  if (!tipDiagrams[id]) return null;
+  const figure = element('figure', large ? 'tip-figure is-large' : 'tip-figure tip-thumb');
+  figure.innerHTML = tipDiagrams[id];
+  const svg = figure.querySelector('svg');
+  if (large) figure.append(element('figcaption', '', 'Схем'));
+  else {
+    svg.setAttribute('aria-hidden', 'true'); // the row's own title already says it
+    svg.removeAttribute('role');
+    svg.removeAttribute('aria-labelledby');
+    svg.querySelector('title')?.remove(); // keeps the <title> id unique for the large copy
+  }
+  return figure;
+}
+
 async function showAdvice(item) {
   const content = element('div', 'advice-detail', 'Уншиж байна…');
   show(item.title, content);
   try {
-    content.replaceWith(articleContent({...await api('/api/advice/' + item.id),title:item.title}));
+    const detail = articleContent({...await api('/api/advice/' + item.id),title:item.title});
+    const figure = tipFigure(item.id, true);
+    if (figure) detail.prepend(figure);
+    content.replaceWith(detail);
   } catch {
     content.textContent = 'Зөвлөгөөг ачаалж чадсангүй.';
   }
@@ -721,7 +931,15 @@ async function loadAdvice() {
       const button = element('button', 'outline', 'Дэлгэрэнгүй');
       button.type = 'button';
       button.onclick = () => showAdvice(item);
-      card.append(element('h3', '', item.title), element('p', '', item.summary), button);
+      const figure = tipFigure(item.id, false);
+      if (figure) {
+        const text = element('div', 'tip-text');
+        text.append(element('h3', '', item.title), element('p', '', item.summary));
+        card.classList.add('has-figure');
+        card.append(figure, text, button);
+      } else {
+        card.append(element('h3', '', item.title), element('p', '', item.summary), button);
+      }
       list.append(card);
     }
   } catch {
@@ -743,8 +961,8 @@ function problemTags(item) {
   if (item.created) day.dateTime = item.created;
   const state = element('span','solution-tag '+(item.answerVisible ? 'solution-approved':'solution-held'),
     item.answerVisible ? 'Хариу нээлттэй' : 'Хариу хүлээгдэж байна');
+  if (!item.archived) tags.prepend(element('span','problem-new','Шинэ'));
   tags.append(day, state);
-  if (item.archived) tags.append(element('span','muted','Архив'));
   return tags;
 }
 
@@ -976,7 +1194,6 @@ async function loadProblems() {
   const list = byId('problems-list');
   const status = byId('problems-status');
   const pagesBox = byId('problems-pages');
-  const latest=byId('problems-latest'),archive=byId('problems-archive');
   const filters=byId('problems-filters'),query=byId('problems-query'),month=byId('problems-month'),level=byId('problems-level');
   try {
     const items = await api('/api/problems');
@@ -985,13 +1202,12 @@ async function loadProblems() {
       pagesBox.replaceChildren();
       return;
     }
-    byId('problems-scope').hidden=false;
-    const current=items.filter(item=>!item.archived);
+    // Every problem stays open to solve: one list, the current ones (not yet archived) first.
+    const ordered=[...items.filter(item=>!item.archived),...items.filter(item=>item.archived)];
+    filters.hidden=false;
     for(const value of [...new Set(items.map(item=>observationDate(item.created).slice(0,7)).filter(Boolean))].sort().reverse()){
       month.add(new Option(value.slice(0,4)+' оны '+Number(value.slice(5))+' сар',value));
     }
-    archive.textContent='Архив · '+items.length;
-    let all=!current.length;
     function open(collection,index) {
       const viewport=element('div','slide-viewport');
       const slides=pager(collection.length,n=>{
@@ -1030,37 +1246,33 @@ async function loadProblems() {
       return card;
     }
     function render(){
-      latest.setAttribute('aria-pressed',String(!all));
-      archive.setAttribute('aria-pressed',String(all));
-      filters.hidden=!all;
       const q=query.value.trim().toLocaleLowerCase('mn');
-      const results=all?items.filter(item=>{
+      const filtered=Boolean(q||level.value||month.value);
+      const results=ordered.filter(item=>{
         if(level.value&&item.level!==level.value)return false;
         if(month.value&&!observationDate(item.created).startsWith(month.value))return false;
         return !q || [item.title,item.statement,item.guide?.goal,item.guideText].join(' ').toLocaleLowerCase('mn').includes(q);
-      }):current;
+      });
       const size=6;
       list.replaceChildren();pagesBox.replaceChildren();
-      status.textContent=results.length?(all?'Нийт '+results.length+' бодлого. Шинэ бодлогууд мөн багтсан.':'') : all?'Тохирох бодлого олдсонгүй. Шүүлтүүрээ өөрчилнө үү.':'Шинэ бодлого хараахан гараагүй. Архиваас сонгоорой.';
+      status.textContent=!results.length?'Тохирох бодлого олдсонгүй. Шүүлтүүрээ өөрчилнө үү.'
+        : filtered?results.length+' бодлого олдлоо.':'Нийт '+results.length+' бодлого.';
       if(!results.length)return;
       const pages=pager(Math.ceil(results.length/size),p=>{
         list.replaceChildren(...results.slice(p*size,p*size+size).map((item,j)=>card(item,results,p*size+j)));
       },'Бодлогын хуудас');
       pagesBox.append(pages.controls);pages.go(0);
     }
-    latest.onclick=()=>{all=false;render();};
-    archive.onclick=()=>{all=true;render();};
     query.oninput=month.onchange=level.onchange=render;
     byId('problems-reset').onclick=()=>{query.value=month.value=level.value='';render();query.focus();};
     render();
     function fromLink(){
       const id=new URLSearchParams(location.hash.slice(1)).get('problem');
       if(!id)return;
-      const index=items.findIndex(item=>item.id===id);
+      const index=ordered.findIndex(item=>item.id===id);
       if(index<0){show('Энэ бодлого олдсонгүй.');return;}
-      all=Boolean(items[index].archived);render();
       byId('problems').scrollIntoView({block:'start'});
-      open(items,index);
+      open(ordered,index);
     }
     window.addEventListener('hashchange',fromLink);
     fromLink();
@@ -1319,7 +1531,7 @@ function orderForm(item) {
 }
 
 function productVideo(item) {
-  const section = element('details', 'product-info product-video');
+  const section = element('details', 'product-fold product-video');
   const toggle = element('summary', '', 'Дурангийн бичлэг үзэх');
   const content = element('div');
   section.append(toggle, content);
@@ -1372,55 +1584,134 @@ function commentSection(comments, endpoint) {
   return section;
 }
 
+// The shop admins paste spec sheets as the description ("Апертур: 80 мм", sometimes several
+// run together on one line) and mark special orders in the name ("/захиалгаар/"). Both are
+// tidied for display only; the stored text is never changed.
+const specialOrder = /\s*[/(]?\s*захиалгаар\s*[/)]?\s*/i;
+
+function productName(name) {
+  const special = specialOrder.test(name);
+  return {name:special ? name.replace(specialOrder, ' ').replace(/\s+/g, ' ').trim() : name, special};
+}
+
+function productSpecs(text) {
+  const lines = String(text || '')
+    .replace(/([а-яёөүa-z0-9%.)])(?=[А-ЯЁӨҮ])/g, '$1\n') // "3.95 кгСуурь" → two lines
+    .replace(/([а-яёөү])(?=\d)/g, '$1\n') // "өсгөлт9 мм" → two lines
+    .split(/\n|\s{3,}/).map((line) => line.trim()).filter(Boolean);
+  const rows = [];
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i];
+    // "Апертур" + "(Диаметр): 127 мм" on two lines is one key.
+    if (!line.includes(':') && /^\([^)]*\):/.test(lines[i + 1] || '')) line += ' ' + lines[++i];
+    const pair = /^([^:]{2,70}):\s*(.*)$/.exec(line);
+    if (pair && !/^\d/.test(pair[1])) {
+      rows.push({key:pair[1].trim().replace(/^\((.*)\)$/, '$1'), values:pair[2] ? [pair[2].trim()] : []});
+    }
+    else if (rows.length) rows.at(-1).values.push(line);
+    else rows.push({key:'', values:[line]});
+  }
+  return rows;
+}
+
+const withoutAside = (text) => text.replace(/\s*\([^)]*\)/g, '').trim(); // "80 мм (3.15 инч)" → "80 мм"
+
+// Telescope popup: photo and thumbnails beside the price, the key figures and one order
+// button; the full specification as a table below; ordering and comments fold open.
 async function showProduct(item) {
   const content = element('div', 'product-details');
   content.append(element('p', 'muted', 'Уншиж байна…'));
-  show(item.name, content);
+  show(productName(item.name).name, content);
+  modal.classList.add('is-wide');
   try {
     const detail = await api('/api/products/' + item.id);
-    const photos = element('ul', 'product-photo-list');
-    const activePhoto = element('img', 'product-active-photo');
-    const photoButtons = [];
-    const photoSlides = pager(detail.images.length, (index) => {
-      activePhoto.src = detail.images[index].src;
-      activePhoto.alt = detail.name + ' · Зураг ' + (index + 1);
-      photoButtons.forEach((button, i) => button.setAttribute('aria-pressed', i === index));
-    }, 'Дурангийн зураг гүйлгэх');
-    for (const [index, photo] of detail.images.entries()) {
-      const row = element('li');
-      const button = element('button', 'outline');
-      button.type = 'button';
-      button.setAttribute('aria-label', 'Зураг ' + (index + 1) + ' үзэх');
-      button.onclick = () => photoSlides.go(index);
-      const image = element('img', 'product-thumb');
-      image.src = photo.src;
-      image.alt = '';
-      image.loading = 'lazy';
-      button.append(image);
-      row.append(button);
-      photos.append(row);
-      photoButtons.push(button);
+    const {name, special} = productName(detail.name);
+
+    const gallery = element('div', 'product-gallery');
+    if (detail.images.length) {
+      const activePhoto = element('img', 'product-active-photo');
+      const thumbs = element('ul', 'product-photo-list');
+      const buttons = detail.images.map((photo, index) => {
+        const row = element('li');
+        const button = element('button', 'outline');
+        button.type = 'button';
+        button.setAttribute('aria-label', 'Зураг ' + (index + 1) + ' үзэх');
+        button.onclick = () => select(index);
+        const image = element('img', 'product-thumb');
+        image.src = photo.src;
+        image.alt = '';
+        image.loading = 'lazy';
+        button.append(image);
+        row.append(button);
+        thumbs.append(row);
+        return button;
+      });
+      function select(index) {
+        activePhoto.src = detail.images[index].src;
+        activePhoto.alt = name + ' · Зураг ' + (index + 1);
+        buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === index)));
+      }
+      gallery.append(activePhoto);
+      if (buttons.length > 1) gallery.append(thumbs);
+      select(0);
+    } else {
+      gallery.insertAdjacentHTML('beforeend', telescopeMark);
     }
 
-    const info = element('section', 'product-info');
-    const header = element('div', 'product-info-heading');
-    header.append(element('h3', '', 'Дурангийн мэдээлэл'), readingControls(content));
+    const specs = productSpecs(detail.description);
+    const intro = []; // a model line before the first "key: value", e.g. "StarSense Explorer LT 114AZ"
+    while (specs[0] && !specs[0].key) intro.push(...specs.shift().values);
+    const keyed = specs.filter((row) => row.key);
+    const inStock = detail.stock !== 0; // 0 = sold out: no ordering; null = ask the shop
     const summary = element('div', 'product-summary');
-    summary.append(element('strong', 'product-price', money(detail.price)), stockBadge(detail.stock),
-      element('p', 'preserve-lines', detail.description));
-    info.append(header, summary);
-    const checkout = element('section', 'product-info');
-    if (detail.stock !== 0) checkout.append(element('h3', '', 'Захиалах'), orderForm(detail));
-    content.replaceChildren();
-    if (photos.children.length) {
-      content.append(activePhoto, photoSlides.controls);
-      if (photos.children.length > 1) content.append(photos);
-      photoSlides.go(0);
+    if (special) summary.append(element('span', 'product-tag', 'Захиалгаар'));
+    summary.append(element('strong', 'product-price', money(detail.price)), stockBadge(detail.stock));
+    const model = intro.join(' ').replace(/^([^(]*)\)$/, '$1').trim(); // drops an unpaired ")"
+    if (model) summary.append(element('p', 'product-model', model));
+    const facts = element('dl', 'product-facts');
+    for (const row of keyed.filter((row) => /^(Оптик загвар|Апертур|Фокусын урт)/i.test(row.key)).slice(0, 3)) {
+      facts.append(element('dt', '', withoutAside(row.key)), element('dd', '', withoutAside(row.values[0] || '')));
     }
-    content.append(info);
+    if (facts.children.length) summary.append(facts);
+    const orderButton = element('button', 'button primary', 'Захиалах');
+    orderButton.type = 'button';
+    if (inStock) summary.append(orderButton);
+    const top = element('div', 'product-top');
+    top.append(gallery, summary);
+
+    const specSection = element('section', 'product-specs');
+    const specHeading = element('div', 'product-info-heading');
+    specHeading.append(element('h3', '', 'Техникийн үзүүлэлт'), readingControls(content));
+    specSection.append(specHeading);
+    if (keyed.length >= 3) {
+      const table = element('dl', 'spec-table');
+      for (const row of specs) {
+        const value = element('dd');
+        value.append(...row.values.map((line) => element('span', '', line)));
+        table.append(element('dt', '', row.key), value);
+      }
+      specSection.append(table);
+    } else {
+      specSection.append(element('p', 'preserve-lines', detail.description));
+    }
+
+    const order = element('details', 'product-fold product-order');
+    order.append(element('summary', '', 'Захиалгын хүсэлт илгээх'), orderForm(detail));
+    orderButton.onclick = () => {
+      order.open = true;
+      order.scrollIntoView({block:'start', behavior:reducedMotion.matches ? 'auto' : 'smooth'});
+      order.querySelector('input[name=name]')?.focus({preventScroll:true});
+    };
+
+    const comments = commentSection(detail.comments, '/api/products/' + detail.id + '/comments');
+    comments.querySelector('h3')?.remove();
+    const commentFold = element('details', 'product-fold');
+    commentFold.append(element('summary', '', 'Сэтгэгдэл · ' + detail.comments.length), comments);
+
+    content.replaceChildren(top, specSection);
     if (detail.youtubeId) content.append(productVideo(detail));
-    if (detail.stock !== 0) content.append(checkout);
-    content.append(commentSection(detail.comments, '/api/products/' + detail.id + '/comments'));
+    if (inStock) content.append(order);
+    content.append(commentFold);
   } catch {
     content.textContent = 'Дурангийн мэдээллийг ачаалж чадсангүй.';
   }
@@ -1477,7 +1768,9 @@ async function loadShop() {
         cover.insertAdjacentHTML('beforeend', telescopeMark);
       }
       const label = element('div', 'product-label');
-      label.append(element('strong', '', item.name), element('span', 'product-card-price', money(item.price)), stockBadge(item.stock));
+      const {name, special} = productName(item.name);
+      label.append(element('strong', '', name), element('span', 'product-card-price', money(item.price)), stockBadge(item.stock));
+      if (special) label.append(element('span', 'product-tag', 'Захиалгаар'));
       heading.append(cover, label);
       card.append(heading);
       track.append(card);
@@ -1495,9 +1788,14 @@ Promise.all([refreshGallery(), loadFreePhotos()]).then(() => {
 openVideoLink();
 loadShop();
 setupNewsDates();
-refreshAds();
-setInterval(refreshAds, 60000);
-document.addEventListener('visibilitychange', refreshAds);
+// Ads are switched off on the public site for now. The admin panel, /api/ads and the stored ads are
+// kept; set this to true to show them again.
+const showAds = false;
+if (showAds) {
+  refreshAds();
+  setInterval(refreshAds, 60000);
+  document.addEventListener('visibilitychange', refreshAds);
+}
 loadAdvice();
 loadProblems();
 
@@ -1506,10 +1804,12 @@ if (livePanel) {
   const liveFrame = byId('iss-live-frame');
   const liveStatus = byId('live-stream-status');
   const liveToggle = byId('iss-live-expand');
-  const liveLink = byId('live-stream-link');
   const liveSchedule = byId('live-stream-schedule');
   const liveAlternate = byId('iss-live-alternate');
-  const liveDescription = byId('live-stream-description');
+  // The panel stays minimal: channel tabs, a short status, the player and "Томоор үзэх".
+  // The description and the YouTube link appear in the larger view; the official page link
+  // only when nothing is live, which is when it is useful.
+  let watch = {url:'', label:''};
   const choices = {
     iss: {
       label:'ОУСС',
@@ -1548,12 +1848,13 @@ if (livePanel) {
     if (url && liveFrame.getAttribute('src') !== url) liveFrame.src = url;
     if (!url && liveFrame.hasAttribute('src')) liveFrame.removeAttribute('src');
     liveFrame.title = choice.label + ' шууд дамжуулалт';
-    liveStatus.textContent = stream ? 'Одоо шууд' : loading ? 'Шууд төлөв шалгаж байна…' : 'Идэвхтэй YouTube дамжуулалт олдсонгүй';
+    liveStatus.textContent = stream ? 'Шууд' : loading ? 'Шалгаж байна…' : playable ? '' : 'Одоо дамжуулалт алга';
     liveStatus.classList.toggle('is-live', Boolean(stream));
-    liveDescription.textContent = choice.description;
     liveToggle.hidden = !playable;
-    liveLink.href = playable ? 'https://www.youtube.com/watch?v=' + id : choice.watch;
-    liveLink.textContent = playable || selected === 'iss' ? 'YouTube дээр үзэх' : selected === 'nasa' ? 'NASA+ дээр үзэх' : 'SpaceX хөөргөлт үзэх';
+    watch = playable
+      ? {url:'https://www.youtube.com/watch?v=' + id, label:'YouTube дээр үзэх'}
+      : {url:choice.watch, label:selected === 'nasa' ? 'NASA+ дээр үзэх' : selected === 'spacex' ? 'SpaceX хөөргөлт үзэх' : 'YouTube дээр үзэх'};
+    liveSchedule.hidden = playable;
     liveSchedule.href = choice.schedule;
     liveSchedule.textContent = choice.scheduleLabel;
     liveAlternate.hidden = selected !== 'iss' || !streams?.alternate;
@@ -1582,7 +1883,7 @@ if (livePanel) {
     player.referrerPolicy = liveFrame.referrerPolicy;
     player.allowFullscreen = true;
     show(player.title, player, element('p', 'muted', choices[selected].description),
-      externalLink(liveLink.href, liveLink.textContent));
+      externalLink(watch.url, watch.label));
   };
 
   async function refreshLive() {
@@ -1621,12 +1922,27 @@ function moonNow(date = new Date()) {
   return {age, lit, waxing, name, toNew:synodicMonth - age};
 }
 
+// The lit part of a unit disc as seen from Ulaanbaatar (northern sky: waxing Moon lit on the right).
+// Limb: the right half-circle. Terminator: a half-ellipse whose width follows the lit fraction,
+// bulging toward the limb for a crescent and away from it past half.
+function moonPath(age) {
+  const fraction = (1 - Math.cos(2 * Math.PI * age / synodicMonth)) / 2;
+  const rx = Math.abs(1 - 2 * fraction).toFixed(3);
+  const sweep = fraction < .5 ? 0 : 1;
+  return 'M0,-1 A1,1 0 0 1 0,1 A' + rx + ',1 0 0 ' + sweep + ' 0,-1Z';
+}
+
 function renderSky() {
   const time = byId('sky-time');
   if (!time) return;
   time.textContent = ubClock.format(new Date());
   const moon = moonNow();
   byId('sky-moon').textContent = '≈' + moon.lit + '% · ' + moon.name;
+  const lit = byId('sky-moon-disc')?.querySelector('.moon-lit');
+  if (lit) {
+    lit.setAttribute('d', moonPath(moon.age));
+    lit.setAttribute('transform', moon.waxing ? '' : 'scale(-1 1)');
+  }
   const dark = moon.age < 3 || moon.toNew < 3;
   byId('sky-dark').textContent = dark
     ? 'Одоо · сар бага, зураг авахад тохиромжтой'
@@ -1634,6 +1950,112 @@ function renderSky() {
 }
 renderSky();
 setInterval(() => { if (!document.hidden) renderSky(); }, 30_000);
+
+// ---- Observing challenges ----------------------------------------------------------------
+// From public/challenges.json. Monthly challenges repeat every year unless they carry a "year"
+// (planet events). The weekly challenge follows the Moon: its phase on this week's Thursday
+// evening picks the pool (dark sky, waxing, bright, waning), so a faint-galaxy hunt never lands
+// on a full-Moon week, and the choice inside a pool changes every lunar month.
+// "Харсан" ticks stay in this browser only (localStorage).
+(() => {
+  if (!byId('challenges')) return;
+  const storageKey = 'astromn-challenges';
+  let done = {};
+  try { done = JSON.parse(localStorage.getItem(storageKey)) || {}; } catch {}
+  const save = () => { try { localStorage.setItem(storageKey, JSON.stringify(done)); } catch {} };
+  const pad = (number) => String(number).padStart(2, '0');
+  const shortDate = (date) => pad(date.getMonth() + 1) + '.' + pad(date.getDate());
+
+  const darkStart = 25.5; // Moon age (days) from which the evening sky counts as dark
+  function phaseOf(age) {
+    if (age < 3.5 || age >= darkStart) return 'dark';
+    if (age < 10.5) return 'waxing';
+    if (age < 18.5) return 'bright';
+    return 'waning';
+  }
+  // Rotation index for a pool: one step per lunar month, counted from the start of the dark
+  // week so a new-Moon week is not split across two months. When the same phase also covered
+  // last week, step two further so the challenge does not repeat.
+  function rotation(date) {
+    const days = (date - referenceNewMoon) / 86400000;
+    const month = Math.floor((days + synodicMonth - darkStart) / synodicMonth);
+    const lastWeek = new Date(date.getTime() - 7 * 86400000);
+    return month + (phaseOf(moonNow(lastWeek).age) === phaseOf(moonNow(date).age) ? 2 : 0);
+  }
+
+  function challengeRow(item, key, onChange) {
+    const row = element('article', 'challenge');
+    const meta = element('div', 'challenge-meta');
+    meta.append(element('span', 'challenge-tool', item.tool));
+    if (item.when) meta.append(element('span', 'challenge-when', item.when));
+    const body = element('div', 'challenge-body');
+    body.append(element('h4', '', item.title), element('p', '', item.text));
+    const check = element('label', 'challenge-check');
+    const box = element('input');
+    box.type = 'checkbox';
+    box.checked = Boolean(done[key]);
+    box.setAttribute('aria-label', 'Харсан: ' + item.title);
+    row.classList.toggle('is-done', box.checked);
+    box.onchange = () => {
+      if (box.checked) done[key] = new Date().toISOString().slice(0, 10);
+      else delete done[key];
+      save();
+      row.classList.toggle('is-done', box.checked);
+      onChange?.();
+    };
+    check.append(box, document.createTextNode('Харсан'));
+    row.append(meta, body, check);
+    return row;
+  }
+
+  function renderWeek(pools) {
+    const now = new Date();
+    const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7);
+    const thursdayEvening = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 3, 21);
+    const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
+    const moon = moonNow(thursdayEvening);
+    const pool = pools[phaseOf(moon.age)];
+    const step = rotation(thursdayEvening);
+    const item = pool.items[((step % pool.items.length) + pool.items.length) % pool.items.length];
+    const weekKey = monday.getFullYear() + '-' + pad(monday.getMonth() + 1) + '-' + pad(monday.getDate());
+    byId('challenge-week-reading').textContent =
+      shortDate(monday) + '–' + shortDate(sunday) + ' · ' + pool.label + ' · Сар ≈' + moon.lit + '%';
+    byId('challenge-week-list').replaceChildren(challengeRow(item, 'w-' + weekKey + '-' + item.id));
+  }
+
+  function monthBrowser(monthly) {
+    const title = byId('challenge-month-title');
+    const progress = byId('challenge-month-progress');
+    const list = byId('challenge-month-list');
+    let offset = 0;
+    function render() {
+      const now = new Date();
+      const shown = new Date(now.getFullYear(), now.getMonth() + offset, 1);
+      const year = shown.getFullYear();
+      const month = shown.getMonth() + 1;
+      const items = monthly.filter((item) => item.month === month && (!item.year || item.year === year));
+      const keys = items.map((item) => 'm-' + year + '-' + pad(month) + '-' + item.id);
+      const label = year + ' оны ' + month + '-р сар';
+      const count = () => {
+        progress.textContent = label + ' · ' + keys.filter((key) => done[key]).length + ' / ' + keys.length + ' харсан';
+      };
+      title.textContent = offset === 0 ? 'Энэ сарын сорил' : 'Сарын сорил';
+      list.replaceChildren(...items.map((item, index) => challengeRow(item, keys[index], count)));
+      count();
+    }
+    byId('challenge-month-prev').onclick = () => { offset -= 1; render(); };
+    byId('challenge-month-next').onclick = () => { offset += 1; render(); };
+    render();
+  }
+
+  api('/challenges.json').then(({weekly, monthly}) => {
+    renderWeek(weekly);
+    monthBrowser(monthly);
+  }).catch(() => {
+    byId('challenge-week').hidden = byId('challenge-month').hidden = true;
+    byId('challenges-status').textContent = 'Сорилыг ачаалж чадсангүй.';
+  });
+})();
 
 // ---- Background sky ----------------------------------------------------------------------
 // Sparse stars behind the page that twinkle softly and turn slowly around an off-screen
@@ -1711,7 +2133,7 @@ setInterval(() => { if (!document.hidden) renderSky(); }, 30_000);
   reducedMotion.addEventListener('change', start);
 })();
 
-// ---- New Year season (15 Dec – 10 Jan) -----------------------------------------------------
+// ---- New Year season (15 Dec – 15 Jan) -----------------------------------------------------
 // The logo bear wears a Santa hat. Snowflakes drift down over the page and settle on top of the footer, where the snow slowly
 // builds up and slides off steep spots. The footer starts with a thin layer so the effect shows
 // even before any flake lands. With "reduce motion" no snow falls; the layer is still drawn.
@@ -1719,9 +2141,12 @@ setInterval(() => { if (!document.hidden) renderSky(); }, 30_000);
 (() => {
   const footer = document.querySelector('.site-footer');
   const today = new Date();
-  const inSeason = (today.getMonth() === 11 && today.getDate() >= 15) || (today.getMonth() === 0 && today.getDate() <= 10);
+  const inSeason = (today.getMonth() === 11 && today.getDate() >= 15) || (today.getMonth() === 0 && today.getDate() <= 15);
   const forced = new URLSearchParams(location.search).get('season');
-  if (!footer || forced === 'off' || (!inSeason && forced !== 'newyear')) return;
+  if (!footer || forced === 'off' || (!inSeason && forced !== 'newyear')) {
+    document.querySelector('.holiday-music')?.remove(); // the New Year music ends with the season
+    return;
+  }
   document.documentElement.classList.add('season-newyear');
   for (const bear of document.querySelectorAll('.logo-bear')) {
     bear.height = 710; // the hat version is taller (extra room above the head)
@@ -1878,11 +2303,17 @@ setInterval(() => { if (!document.hidden) renderSky(); }, 30_000);
 })();
 const holidayMusic = document.querySelector('.holiday-music');
 if (holidayMusic) {
-  const player = holidayMusic.querySelector('iframe');
+  let player = holidayMusic.querySelector('iframe');
   const source = player.src;
+  // Swap in a fresh iframe rather than changing src: a src change on a live iframe adds a browser
+  // history entry, so Back would reload (and autoplay) the hidden player instead of leaving the tab.
   holidayMusic.addEventListener('toggle', () => {
-    if (!holidayMusic.open) player.removeAttribute('src');
-    else if (!player.hasAttribute('src')) player.src = source;
+    if (holidayMusic.open === player.hasAttribute('src')) return;
+    const fresh = player.cloneNode(false);
+    if (holidayMusic.open) fresh.src = source;
+    else fresh.removeAttribute('src');
+    player.replaceWith(fresh);
+    player = fresh;
   });
 }
 
