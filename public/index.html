@@ -7,8 +7,8 @@
 <link rel="icon" href="/assets/logo-mark.svg" type="image/svg+xml">
 <meta name="description" content="Одон орон сонирхогчдын зураг, видео, ажиглалтын зөвлөгөө, дурангийн дэлгүүр.">
 <title>AstroMN — Одон орон сонирхогчдын сайт</title>
-<link rel="stylesheet" href="style.css?v=39">
-<script src="app.js?v=39" defer></script>
+<link rel="stylesheet" href="style.css?v=41">
+<script src="app.js?v=41" defer></script>
 </head>
 <body>
 <canvas id="sky" aria-hidden="true"></canvas>
@@ -25,9 +25,9 @@
 <p class="intro">Авсан зураг, бичлэгээ хуваалцаж, тэнгэр ажиглах зөвлөгөө уншаарай.</p>
 <div class="actions"><a class="button primary" href="#photos">Галерей үзэх</a></div>
 <dl class="sky-readout" aria-label="Өнөө шөнийн тэнгэр, Улаанбаатар">
-  <div><dt>Байршил</dt><dd>47°55′ N · 106°55′ E</dd></div>
-  <div><dt>Улаанбаатарын цаг</dt><dd id="sky-time">—</dd></div>
-  <div><dt>Сар</dt><dd id="sky-moon">—</dd></div>
+  <div><dt>Улаанбаатар</dt><dd class="reading">47°55′ N · 106°55′ E</dd></div>
+  <div><dt>Цаг</dt><dd class="reading" id="sky-time">—</dd></div>
+  <div class="sky-moon"><dt>Сар</dt><dd><svg class="moon-disc" id="sky-moon-disc" viewBox="-1.1 -1.1 2.2 2.2" aria-hidden="true"><circle class="moon-dark" r="1"/><path class="moon-lit" d="M0,-1Z"/><circle class="moon-rim" r="1"/></svg><span id="sky-moon">—</span></dd></div>
   <div><dt>Харанхуй тэнгэр</dt><dd id="sky-dark">—</dd></div>
 </dl>
 </div>
@@ -113,12 +113,8 @@
       <div class="section-head">
         <div>
           <h2 id="problems-title">Одон орны бодлого</h2>
-          <p class="muted">Даваа, Пүрэв гараг бүр Улаанбаатарын цагаар 03:00-д шинэ бодлого гарна.</p>
+          <p class="muted">Даваа, Пүрэв гараг бүр Улаанбаатарын цагаар 03:00-д шинэ бодлого гарна. Өмнөх бодлогуудыг ч хүссэн үедээ бодож, хариугаа илгээж болно.</p>
         </div>
-      </div>
-      <div id="problems-scope" class="observation-choices" role="group" aria-label="Бодлого сонгох" hidden>
-        <button type="button" class="outline" id="problems-latest" aria-pressed="true">Шинэ бодлого</button>
-        <button type="button" class="outline" id="problems-archive" aria-pressed="false">Архив</button>
       </div>
       <div id="problems-filters" hidden>
         <label>Бодлого хайх<input type="search" id="problems-query" placeholder="Нэр, өгөгдлөөр хайх"></label>

@@ -59,6 +59,7 @@ try { localStorage.removeItem('astromn-cart'); } catch {}
       if (tab.dataset.tab === view) tab.setAttribute('aria-current', 'page');
       else tab.removeAttribute('aria-current');
     }
+    document.documentElement.dataset.tab = view; // style.css gives each tab its own highlight colour
     // The New Year music lives in the Галерей hero: close it (its toggle handler unloads the player)
     // when that tab is hidden, so it neither plays out of sight nor autoplays behind another tab.
     const music = document.querySelector('.holiday-music');
@@ -67,10 +68,11 @@ try { localStorage.removeItem('astromn-cart'); } catch {}
 
   function route() {
     const id = location.hash.slice(1);
-    const view = viewFor(id);
+    // No hash (Back to the first page) means the default tab, not whichever tab was open last.
+    const view = viewFor(id) || (id ? null : tabs[0].dataset.tab);
     if (view) current = view;
     apply();
-    if (fromTab) window.scrollTo(0, 0);
+    if (fromTab || !id) window.scrollTo(0, 0);
     else if (view) document.getElementById(decodeURIComponent(id))?.scrollIntoView();
     fromTab = false;
   }
@@ -959,8 +961,8 @@ function problemTags(item) {
   if (item.created) day.dateTime = item.created;
   const state = element('span','solution-tag '+(item.answerVisible ? 'solution-approved':'solution-held'),
     item.answerVisible ? 'Хариу нээлттэй' : 'Хариу хүлээгдэж байна');
+  if (!item.archived) tags.prepend(element('span','problem-new','Шинэ'));
   tags.append(day, state);
-  if (item.archived) tags.append(element('span','muted','Архив'));
   return tags;
 }
 
@@ -1192,7 +1194,6 @@ async function loadProblems() {
   const list = byId('problems-list');
   const status = byId('problems-status');
   const pagesBox = byId('problems-pages');
-  const latest=byId('problems-latest'),archive=byId('problems-archive');
   const filters=byId('problems-filters'),query=byId('problems-query'),month=byId('problems-month'),level=byId('problems-level');
   try {
     const items = await api('/api/problems');
@@ -1201,13 +1202,12 @@ async function loadProblems() {
       pagesBox.replaceChildren();
       return;
     }
-    byId('problems-scope').hidden=false;
-    const current=items.filter(item=>!item.archived);
+    // Every problem stays open to solve: one list, the current ones (not yet archived) first.
+    const ordered=[...items.filter(item=>!item.archived),...items.filter(item=>item.archived)];
+    filters.hidden=false;
     for(const value of [...new Set(items.map(item=>observationDate(item.created).slice(0,7)).filter(Boolean))].sort().reverse()){
       month.add(new Option(value.slice(0,4)+' оны '+Number(value.slice(5))+' сар',value));
     }
-    archive.textContent='Архив · '+items.length;
-    let all=!current.length;
     function open(collection,index) {
       const viewport=element('div','slide-viewport');
       const slides=pager(collection.length,n=>{
@@ -1246,37 +1246,33 @@ async function loadProblems() {
       return card;
     }
     function render(){
-      latest.setAttribute('aria-pressed',String(!all));
-      archive.setAttribute('aria-pressed',String(all));
-      filters.hidden=!all;
       const q=query.value.trim().toLocaleLowerCase('mn');
-      const results=all?items.filter(item=>{
+      const filtered=Boolean(q||level.value||month.value);
+      const results=ordered.filter(item=>{
         if(level.value&&item.level!==level.value)return false;
         if(month.value&&!observationDate(item.created).startsWith(month.value))return false;
         return !q || [item.title,item.statement,item.guide?.goal,item.guideText].join(' ').toLocaleLowerCase('mn').includes(q);
-      }):current;
+      });
       const size=6;
       list.replaceChildren();pagesBox.replaceChildren();
-      status.textContent=results.length?(all?'Нийт '+results.length+' бодлого. Шинэ бодлогууд мөн багтсан.':'') : all?'Тохирох бодлого олдсонгүй. Шүүлтүүрээ өөрчилнө үү.':'Шинэ бодлого хараахан гараагүй. Архиваас сонгоорой.';
+      status.textContent=!results.length?'Тохирох бодлого олдсонгүй. Шүүлтүүрээ өөрчилнө үү.'
+        : filtered?results.length+' бодлого олдлоо.':'Нийт '+results.length+' бодлого.';
       if(!results.length)return;
       const pages=pager(Math.ceil(results.length/size),p=>{
         list.replaceChildren(...results.slice(p*size,p*size+size).map((item,j)=>card(item,results,p*size+j)));
       },'Бодлогын хуудас');
       pagesBox.append(pages.controls);pages.go(0);
     }
-    latest.onclick=()=>{all=false;render();};
-    archive.onclick=()=>{all=true;render();};
     query.oninput=month.onchange=level.onchange=render;
     byId('problems-reset').onclick=()=>{query.value=month.value=level.value='';render();query.focus();};
     render();
     function fromLink(){
       const id=new URLSearchParams(location.hash.slice(1)).get('problem');
       if(!id)return;
-      const index=items.findIndex(item=>item.id===id);
+      const index=ordered.findIndex(item=>item.id===id);
       if(index<0){show('Энэ бодлого олдсонгүй.');return;}
-      all=Boolean(items[index].archived);render();
       byId('problems').scrollIntoView({block:'start'});
-      open(items,index);
+      open(ordered,index);
     }
     window.addEventListener('hashchange',fromLink);
     fromLink();
@@ -1921,12 +1917,27 @@ function moonNow(date = new Date()) {
   return {age, lit, waxing, name, toNew:synodicMonth - age};
 }
 
+// The lit part of a unit disc as seen from Ulaanbaatar (northern sky: waxing Moon lit on the right).
+// Limb: the right half-circle. Terminator: a half-ellipse whose width follows the lit fraction,
+// bulging toward the limb for a crescent and away from it past half.
+function moonPath(age) {
+  const fraction = (1 - Math.cos(2 * Math.PI * age / synodicMonth)) / 2;
+  const rx = Math.abs(1 - 2 * fraction).toFixed(3);
+  const sweep = fraction < .5 ? 0 : 1;
+  return 'M0,-1 A1,1 0 0 1 0,1 A' + rx + ',1 0 0 ' + sweep + ' 0,-1Z';
+}
+
 function renderSky() {
   const time = byId('sky-time');
   if (!time) return;
   time.textContent = ubClock.format(new Date());
   const moon = moonNow();
   byId('sky-moon').textContent = '≈' + moon.lit + '% · ' + moon.name;
+  const lit = byId('sky-moon-disc')?.querySelector('.moon-lit');
+  if (lit) {
+    lit.setAttribute('d', moonPath(moon.age));
+    lit.setAttribute('transform', moon.waxing ? '' : 'scale(-1 1)');
+  }
   const dark = moon.age < 3 || moon.toNew < 3;
   byId('sky-dark').textContent = dark
     ? 'Одоо · сар бага, зураг авахад тохиромжтой'
@@ -2287,11 +2298,17 @@ setInterval(() => { if (!document.hidden) renderSky(); }, 30_000);
 })();
 const holidayMusic = document.querySelector('.holiday-music');
 if (holidayMusic) {
-  const player = holidayMusic.querySelector('iframe');
+  let player = holidayMusic.querySelector('iframe');
   const source = player.src;
+  // Swap in a fresh iframe rather than changing src: a src change on a live iframe adds a browser
+  // history entry, so Back would reload (and autoplay) the hidden player instead of leaving the tab.
   holidayMusic.addEventListener('toggle', () => {
-    if (!holidayMusic.open) player.removeAttribute('src');
-    else if (!player.hasAttribute('src')) player.src = source;
+    if (holidayMusic.open === player.hasAttribute('src')) return;
+    const fresh = player.cloneNode(false);
+    if (holidayMusic.open) fresh.src = source;
+    else fresh.removeAttribute('src');
+    player.replaceWith(fresh);
+    player = fresh;
   });
 }
 
